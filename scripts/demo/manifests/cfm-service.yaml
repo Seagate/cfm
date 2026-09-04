@@ -1,0 +1,126 @@
+# CFM Service - Kubernetes Deployment + Service
+# Part of the vLLM-on-DRA demo.
+#
+# Uses httpfish backend to communicate with real CMA blade BMC.
+# Datastore is persisted via a PersistentVolumeClaim so that
+# registered appliances/blades survive pod restarts.
+
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: cfm-service-config
+  namespace: __NAMESPACE__
+data:
+  cfm-service.conf: |
+    version false
+    backend httpfish
+    verbosity 4
+    port 8080
+    webui false
+    sharedMemory true
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: cfm-service
+  namespace: __NAMESPACE__
+  labels:
+    app: cfm-service
+spec:
+  selector:
+    app: cfm-service
+  ports:
+    - port: 8080
+      targetPort: 8080
+      name: http
+      protocol: TCP
+  type: ClusterIP
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: cfm-datastore-pvc
+  namespace: __NAMESPACE__
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 1Gi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: cfm-service
+  namespace: __NAMESPACE__
+  labels:
+    app: cfm-service
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: cfm-service
+  strategy:
+    type: Recreate
+  template:
+    metadata:
+      labels:
+        app: cfm-service
+    spec:
+      imagePullSecrets:
+        - name: cfm-registry-secret
+      containers:
+        - name: cfm-service
+          image: IMAGE_PLACEHOLDER
+          imagePullPolicy: Always
+          args:
+            - -config=/etc/cfm/cfm-service.conf
+            - -verbosity=4
+          ports:
+            - containerPort: 8080
+              name: http
+              protocol: TCP
+          env:
+            - name: VERBOSITY
+              value: "4"
+          volumeMounts:
+            - name: config
+              mountPath: /etc/cfm
+            - name: datastore
+              mountPath: /var/lib/cfm
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              cpu: "1"
+              # Raised from 512Mi: cfm-service was dying (exit 2, truncated log,
+              # no panic trace) while enumerating the blade 128 resource blocks
+              # during ComposeMemory at -verbosity=4. 512Mi is not enough headroom
+              # for that walk.
+              memory: 4Gi
+          readinessProbe:
+            httpGet:
+              path: /cfm/v1/appliances
+              port: 8080
+              scheme: HTTPS
+            initialDelaySeconds: 5
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 10
+          livenessProbe:
+            httpGet:
+              path: /cfm/v1/appliances
+              port: 8080
+              scheme: HTTPS
+            initialDelaySeconds: 15
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
+      volumes:
+        - name: config
+          configMap:
+            name: cfm-service-config
+        - name: datastore
+          persistentVolumeClaim:
+            claimName: cfm-datastore-pvc

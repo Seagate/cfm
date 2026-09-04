@@ -1,0 +1,52 @@
+# CFM DRA Plugin - RBAC manifest for the vLLM-on-DRA demo.
+
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: dra-plugin
+  namespace: __NAMESPACE__
+  labels:
+    app: dra-plugin
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: dra-plugin
+rules:
+  # ResourceSlice CRUD for publishing device topology
+  - apiGroups: ["resource.k8s.io"]
+    resources: ["resourceslices"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+  # ResourceClaim read + status update for controller.
+  # update/patch on the main resource are needed to add/remove the
+  # free-memory finalizer and to persist the allocation annotation.
+  - apiGroups: ["resource.k8s.io"]
+    resources: ["resourceclaims"]
+    verbs: ["get", "list", "watch", "update", "patch"]
+  - apiGroups: ["resource.k8s.io"]
+    resources: ["resourceclaims/status"]
+    verbs: ["get", "update", "patch"]
+  - apiGroups: ["resource.k8s.io"]
+    resources: ["resourceclaims/finalizers"]
+    verbs: ["update"]
+  # Node read for label selection
+  - apiGroups: [""]
+    resources: ["nodes"]
+    verbs: ["get", "list", "watch"]
+  # Pod read for debugging
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["get", "list", "watch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: dra-plugin
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: dra-plugin
+subjects:
+  - kind: ServiceAccount
+    name: dra-plugin
+    namespace: __NAMESPACE__

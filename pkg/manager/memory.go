@@ -1,4 +1,4 @@
-// Copyright (c) 2024 Seagate Technology LLC and/or its Affiliates
+// Copyright (c) 2024-2026 Seagate Technology LLC and/or its Affiliates
 
 package manager
 
@@ -28,6 +28,10 @@ type BladeMemory struct {
 	cacheUpdated bool // Don't know what cache update mechanism looks like yet.  Start with this.
 	details      openapi.MemoryRegion
 	resourceIds  []string
+
+	// Shared memory tracking
+	mappedHostList []openapi.MappedHostEntry
+	allocationId   string
 
 	// Backend access data
 	backendOps backend.BackendOperations
@@ -95,6 +99,14 @@ func (m *BladeMemory) GetDetails(ctx context.Context) (openapi.MemoryRegion, err
 			m.details.Latency = response.MemoryRegion.Latency
 		}
 
+		// Propagate shared memory fields if set
+		if len(m.mappedHostList) > 0 {
+			m.details.MappedHostList = m.mappedHostList
+		}
+		if m.allocationId != "" {
+			m.details.AllocationId = m.allocationId
+		}
+
 		m.ValidateCache()
 	}
 
@@ -142,6 +154,10 @@ type HostMemory struct {
 	// Cached data
 	cacheUpdated bool // Don't know what cache update mechanism looks like yet.  Start with this.
 	details      openapi.MemoryRegion
+
+	// Shared memory tracking
+	mappedHostList []openapi.MappedHostEntry
+	cxlBdf         string
 
 	// Backend access data
 	backendOps backend.BackendOperations
@@ -207,6 +223,11 @@ func (m *HostMemory) GetDetails(ctx context.Context) (openapi.MemoryRegion, erro
 		}
 
 		m.ValidateCache()
+	}
+
+	// Propagate shared memory fields if set
+	if len(m.mappedHostList) > 0 {
+		m.details.MappedHostList = m.mappedHostList
 	}
 
 	logger.V(2).Info("success: get details", "memoryId", m.Id, "hostId", m.HostId)

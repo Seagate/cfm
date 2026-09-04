@@ -1,0 +1,18 @@
+{{- if .Values.deviceClass.create }}
+# The DeviceClass that ResourceClaims reference. Cluster-scoped, so it is shared
+# by every namespace that allocates CFM shared memory.
+#
+# The selector restricts the class to devices published by this driver; the
+# scheduler evaluates it against the ResourceSlices the dra-plugin DaemonSet
+# publishes (one per blade, scoped to that blade's connected nodes).
+apiVersion: resource.k8s.io/v1
+kind: DeviceClass
+metadata:
+  name: {{ .Values.deviceClassName }}
+  labels:
+    {{- include "cfm-dra-plugin.labels" . | nindent 4 }}
+spec:
+  selectors:
+    - cel:
+        expression: device.driver == "cfm-dra-plugin.cxl.seagate.com"
+{{- end }}

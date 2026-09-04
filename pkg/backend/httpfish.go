@@ -1,4 +1,4 @@
-// Copyright (c) 2024 Seagate Technology LLC and/or its Affiliates
+// Copyright (c) 2024-2026 Seagate Technology LLC and/or its Affiliates
 
 package backend
 
@@ -310,7 +310,7 @@ func (session *Session) queryWithJSON(operation HTTPOperationType, path string, 
 
 	response.StatusCode = httpresponse.StatusCode
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
-		response.err = fmt.Errorf("%s", http.StatusText(response.StatusCode))
+		response.err = errors.New(http.StatusText(response.StatusCode))
 	}
 	response.header = httpresponse.Header
 

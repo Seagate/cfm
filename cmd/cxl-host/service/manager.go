@@ -1,4 +1,4 @@
-// Copyright (c) 2024 Seagate Technology LLC and/or its Affiliates
+// Copyright (c) 2024-2026 Seagate Technology LLC and/or its Affiliates
 
 package cxl_host
 
@@ -17,6 +17,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/zcalusic/sysinfo"
+	"k8s.io/klog/v2"
 )
 
 const (
@@ -63,15 +64,36 @@ var chassisUUID string = ""
 var fabricUUIDs map[string]string
 var switchUUID string = ""
 var portUUIDs map[string]string
+var portToBdf map[string]string // port ID → CXL device BDF linkage
 var systemName string = ""
 
 func init() {
 	fabricUUIDs = map[string]string{
 		"CXL": uuid.New().String(),
 	}
-	portUUIDs = map[string]string{
-		"P0": uuid.New().String(),
-		"P1": uuid.New().String(),
+}
+
+// initPorts discovers CXL devices and creates a port-per-device mapping.
+// Each port is named "P{i}" (0-based) and linked to the corresponding CXL
+// device BDF. Falls back to two synthetic ports if no CXL devices are present.
+func initPorts() {
+	if len(portUUIDs) > 0 {
+		return
+	}
+
+	portUUIDs = make(map[string]string)
+	portToBdf = make(map[string]string)
+
+	for i, bdf := range cxlDevOrder {
+		portId := fmt.Sprintf("P%d", i)
+		portUUIDs[portId] = uuid.New().String()
+		portToBdf[portId] = bdf
+	}
+
+	// Fallback: create two synthetic ports if no CXL devices are present.
+	if len(portUUIDs) == 0 {
+		portUUIDs["P0"] = uuid.New().String()
+		portUUIDs["P1"] = uuid.New().String()
 	}
 }
 
@@ -286,6 +308,23 @@ func GetPortUUID(id string) string {
 		uuid = value
 	}
 	return uuid
+}
+
+// GetPortBDF returns the CXL device BDF that the given port is linked to.
+// Returns an empty string if no mapping exists.
+func GetPortBDF(id string) string {
+	return portToBdf[id]
+}
+
+// GetPortByBDF returns the port ID that maps to the given CXL device BDF.
+// Returns an empty string if no port is linked to the BDF.
+func GetPortByBDF(bdf string) string {
+	for portId, pbdf := range portToBdf {
+		if pbdf == bdf {
+			return portId
+		}
+	}
+	return ""
 }
 
 ////  ********** CXL helper functions **********  ////
@@ -591,21 +630,6 @@ func init() {
 		PlatformPath.SysDev = "/sys/bus/node/devices/"
 	}
 	blockSizeByte = initBlockSize()
-
-	// Place for the memory performance tests
-	measuredMemMetrics = map[string]MemMetrics{}
-	for _, cxlDev := range cxlDevMap {
-		fmt.Printf("Get Performance data for dev %s \n", cxlDev.GetBdfString())
-		// Measure Performance; timeout after 10s
-		to := make(chan bool, 1)
-		go MeasurePerfMetrics(cxlDev, to)
-		select {
-		case <-to:
-			fmt.Printf("Performance test done\n")
-		case <-time.After(10 * time.Second):
-			fmt.Printf("Performance test timeout\n")
-		}
-	}
 }
 
 // initBlockSize: Get the correct block size from sysfs
@@ -650,4 +674,48 @@ func IdParse(s string) (string, int, error) {
 	text := s[:i]
 	num, err := strconv.Atoi(s[i:])
 	return text, num, err
+}
+
+////  ********** DAX Topology Mapping **********  ////
+
+// daxRegionMap maps CXL device BDF strings to DAX region sysfs paths.
+// Populated at startup by DiscoverDaxRegions().
+var daxRegionMap map[string]string
+
+// initDaxTopology discovers the BDF → DAX region mapping at startup.
+func initDaxTopology() {
+	if daxRegionMap != nil {
+		return
+	}
+	daxRegionMap = DiscoverDaxRegions()
+	klog.InfoS("DAX topology discovered", "mappings", daxRegionMap)
+}
+
+// GetDaxRegionForBDF returns the DAX region sysfs path for a given CXL device BDF.
+// The lookup is case-insensitive to match BDFs derived from uppercase Redfish
+// MemoryChunk IDs (e.g. "3F-00" → "3F:00.0") against lowercase sysfs keys.
+func GetDaxRegionForBDF(bdf string) string {
+	return daxRegionMap[strings.ToLower(bdf)]
+}
+
+////  ********** DAX Lifecycle Singleton **********  ////
+
+var daxLifecycle *DaxLifecycle
+
+// InitDaxLifecycle initializes the global DAX lifecycle singleton.
+func InitDaxLifecycle() {
+	if daxLifecycle != nil {
+		return
+	}
+
+	initPorts()
+	initDaxTopology()
+
+	daxLifecycle = NewDaxLifecycle(&SysfsDaxSplitter{}, NewDcdPlaceholder(), NewCdiManager(DefaultCdiSpecDir))
+	klog.InfoS("DAX lifecycle initialized")
+}
+
+// GetDaxLifecycle returns the global DAX lifecycle singleton.
+func GetDaxLifecycle() *DaxLifecycle {
+	return daxLifecycle
 }

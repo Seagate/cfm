@@ -1,4 +1,4 @@
-// Copyright (c) 2024 Seagate Technology LLC and/or its Affiliates
+// Copyright (c) 2024-2026 Seagate Technology LLC and/or its Affiliates
 
 package manager
 
@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
 	"k8s.io/klog/v2"
 
 	"cfm/pkg/backend"
@@ -98,6 +99,11 @@ func (h *Host) ComposeMemory(ctx context.Context, r *RequestComposeMemory) (*ope
 	logger := klog.FromContext(ctx)
 	logger.V(4).Info(">>>>>> ComposeMemory(Host): ", "request", r, "hostId", h.Id)
 
+	// Shared memory mode: materialize DAX directly on this host.
+	if common.SharedMemoryMode(ctx) {
+		return h.composeMemoryShared(ctx, r)
+	}
+
 	blade, bladePort, err := h.getBladeAndPortByHostPortId(ctx, r.PortId) // Input portId is a hostPortId
 	if err != nil {
 		newErr := fmt.Errorf("connected blade port not found: host [%s] request [%v]", h.Id, r)
@@ -139,6 +145,20 @@ func (h *Host) FreeMemoryById(ctx context.Context, hostMemoryId string) (*openap
 	hostMemoryDetails, err := hostMemory.GetDetails(ctx)
 	if err != nil {
 		return nil, &common.RequestError{StatusCode: common.StatusHostFreeMemoryFailure, Err: err}
+	}
+
+	// Shared memory mode: unmaterialize DAX directly on this host.
+	if common.SharedMemoryMode(ctx) && hostMemory.cxlBdf != "" {
+		if err := UnmaterializeDAX(ctx, h, hostMemory.cxlBdf, hostMemoryId); err != nil {
+			logger.V(1).Info("warning: UnmaterializeDAX failed (non-fatal)", "memoryId", hostMemoryId, "err", err)
+		}
+
+		// Remove from the host's local memory cache.
+		delete(h.Memory, hostMemoryId)
+
+		logger.V(2).Info("success: free memory by id(host) - shared memory mode", "memoryId", hostMemoryId, "hostId", h.Id)
+
+		return &hostMemoryDetails, nil
 	}
 
 	hostPortId := hostMemoryDetails.MappedHostPort
@@ -607,6 +627,93 @@ func (h *Host) addPortById(ctx context.Context, backendPortId string) (*CxlHostP
 	h.Ports[port.Id] = port
 
 	return port, nil
+}
+
+// composeMemoryShared composes a memory region by materializing DAX directly on
+// this host via the cxl-host daemon, bypassing the blade path.
+func (h *Host) composeMemoryShared(ctx context.Context, r *RequestComposeMemory) (*openapi.MemoryRegion, error) {
+	logger := klog.FromContext(ctx)
+	logger.V(2).Info(">>>>>> composeMemoryShared: ", "request", r, "hostId", h.Id)
+
+	memoryId := "memory-" + uuid.New().String()[:12]
+	sizeBytes := int64(r.SizeMib) * 1024 * 1024
+
+	cxlHostPortId := h.discoverCxlHostPortId(ctx, r.PortId)
+
+	// Materialize DAX on the cxl-host.
+	resolvedBdf, err := MaterializeDAX(ctx, h, cxlHostPortId, memoryId, sizeBytes, 0)
+	if err != nil {
+		newErr := fmt.Errorf("MaterializeDAX failed for host [%s] memory [%s]: %w", h.Id, memoryId, err)
+		logger.Error(newErr, "failure: composeMemoryShared")
+		return nil, &common.RequestError{StatusCode: common.StatusBackendInterfaceFailure, Err: newErr}
+	}
+
+	// Build the memory region response.
+	memoryRegion := openapi.MemoryRegion{
+		Id:             memoryId,
+		Type:           openapi.MEMORYTYPE_MEMORY_TYPE_REGION,
+		SizeMiB:        r.SizeMib,
+		MappedHostId:   h.Id,
+		MappedHostPort: r.PortId,
+		MappedHostList: []openapi.MappedHostEntry{
+			{
+				HostId:     h.Id,
+				HostPortId: r.PortId,
+				DaxDevice:  resolvedBdf,
+				State:      "requested",
+			},
+		},
+		AllocationId: memoryId,
+	}
+
+	// Store the memory region in the host's local cache.
+	hm := &HostMemory{
+		Id:             memoryId,
+		Uri:            GetCfmUriHostMemoryId(h.Id, memoryId),
+		HostId:         h.Id,
+		details:        memoryRegion,
+		cacheUpdated:   true,
+		mappedHostList: memoryRegion.MappedHostList,
+		cxlBdf:         resolvedBdf,
+		backendOps:     h.backendOps,
+	}
+	h.Memory[memoryId] = hm
+
+	logger.V(2).Info("success: composeMemoryShared", "memoryId", memoryId, "hostId", h.Id, "hostPortId", r.PortId, "resolvedBdf", resolvedBdf)
+
+	return &memoryRegion, nil
+}
+
+// discoverCxlHostPortId queries the cxl-host to find the port ID that matches
+// the given host port ID. Returns empty string to let MaterializeDAX fall back
+// to the first chunk.
+func (h *Host) discoverCxlHostPortId(ctx context.Context, hostPortId string) string {
+	logger := klog.FromContext(ctx)
+
+	if h.creds == nil {
+		return ""
+	}
+
+	c := newCxlHostClient(h.creds.Protocol, h.creds.IpAddress, uint16(h.creds.Port))
+	if err := c.login(ctx, h.creds.Username, h.creds.Password); err != nil {
+		logger.V(1).Info("composeMemoryShared: cxl-host login failed, cannot discover port", "err", err)
+		return ""
+	}
+
+	var coll rfCollection
+	if err := c.getJSON(ctx, "/redfish/v1/Fabrics/CXL/Switches/Switch1/Ports", &coll); err != nil {
+		logger.V(1).Info("composeMemoryShared: cannot list cxl-host ports", "err", err)
+		return ""
+	}
+
+	// Return the first available port ID.
+	if len(coll.Members) > 0 {
+		parts := strings.Split(strings.TrimPrefix(coll.Members[0].OdataID, "/redfish/v1/Fabrics/CXL/Switches/Switch1/Ports/"), "/")
+		logger.V(2).Info("composeMemoryShared: discovered cxl-host port", "portId", parts[0])
+		return parts[0]
+	}
+
+	return ""
 }
 
 // getBladeAndPortByHostPortId - If connected, retrieves the Blade and BladePort cfm-service objects for the given HostPort id

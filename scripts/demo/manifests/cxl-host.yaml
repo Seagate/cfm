@@ -1,0 +1,96 @@
+# cxl-host DaemonSet for K8s validation
+# Deploys cxl-host on worker nodes with CXL DAX devices.
+# The cxl-host exposes a Redfish interface that cfm-service uses
+# to perform MaterializeDAX/UnmaterializeDAX actions.
+#
+# Requires nodes to be labeled with cxl.seagate.com/device=true
+# (or remove the nodeSelector to run on all nodes).
+
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: cxl-host-config
+  namespace: __NAMESPACE__
+data:
+  CXL_HOST_PORT: "80"
+  CXL_HOST_VERBOSITY: "4"
+  CDI_SPEC_DIR: "/var/run/cdi"
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: cxl-host
+  namespace: __NAMESPACE__
+  labels:
+    app: cxl-host
+spec:
+  selector:
+    matchLabels:
+      app: cxl-host
+  template:
+    metadata:
+      labels:
+        app: cxl-host
+    spec:
+      hostNetwork: true
+      hostPID: true
+      imagePullSecrets:
+        - name: cfm-registry-secret
+      containers:
+        - name: cxl-host
+          image: IMAGE_PLACEHOLDER
+          imagePullPolicy: Always
+          args:
+            - -port=80
+            - -verbosity=4
+          securityContext:
+            privileged: true
+          env:
+            - name: CXL_HOST_PORT
+              valueFrom:
+                configMapKeyRef:
+                  name: cxl-host-config
+                  key: CXL_HOST_PORT
+            - name: CXL_HOST_VERBOSITY
+              valueFrom:
+                configMapKeyRef:
+                  name: cxl-host-config
+                  key: CXL_HOST_VERBOSITY
+          volumeMounts:
+            - name: dax-devices
+              mountPath: /sys/bus/dax/devices
+              readOnly: true
+            - name: cdi-specs
+              mountPath: /var/run/cdi
+            - name: dev
+              mountPath: /dev
+            - name: dbus
+              mountPath: /var/run/dbus
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              cpu: 200m
+              memory: 256Mi
+      volumes:
+        - name: dax-devices
+          hostPath:
+            path: /sys/bus/dax/devices
+            type: Directory
+        - name: cdi-specs
+          hostPath:
+            path: /var/run/cdi
+            type: DirectoryOrCreate
+        - name: dev
+          hostPath:
+            path: /dev
+            type: Directory
+        - name: dbus
+          hostPath:
+            path: /var/run/dbus/system_bus_socket
+            type: Socket
+      nodeSelector:
+        cxl.seagate.com/device: "true"
+      tolerations:
+        - operator: Exists

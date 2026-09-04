@@ -1,0 +1,19 @@
+# DeviceClass for CFM CXL shared memory.
+#
+# Cluster-scoped, referenced by name from the ResourceClaim. Nothing in the CFM
+# suite creates this object automatically, so the demo applies it explicitly —
+# without it the claim never gets allocated and the vLLM pods stay Pending.
+#
+# The selector restricts the class to devices published by the cfm dra-plugin.
+# The scheduler evaluates it against the ResourceSlices the plugin publishes: one
+# per blade, scoped by nodeSelector to every node connected to that blade's ports.
+apiVersion: resource.k8s.io/v1
+kind: DeviceClass
+metadata:
+  name: cfm-shared-memory
+  labels:
+    app.kubernetes.io/part-of: vllm-dra-demo
+spec:
+  selectors:
+    - cel:
+        expression: device.driver == "cfm-dra-plugin.cxl.seagate.com"

@@ -1,4 +1,4 @@
-// Copyright (c) 2024 Seagate Technology LLC and/or its Affiliates
+// Copyright (c) 2024-2026 Seagate Technology LLC and/or its Affiliates
 
 package manager
 
@@ -302,6 +302,131 @@ func (b *Blade) ComposeMemoryByResource(ctx context.Context, portId string, reso
 	return &memoryRegion, nil
 }
 
+// RequestComposeAndMultiAssign is the input to ComposeAndMultiAssign.
+type RequestComposeAndMultiAssign struct {
+	PortIds        []string         // blade port IDs to assign to
+	Hosts          map[string]*Host // blade port ID -> resolved host (from solver)
+	SizeMib        int32
+	Qos            openapi.Qos
+	CandidateHosts []string // optional, from DRA request
+	ShareCount     int32
+	ClaimUid       string
+}
+
+// ComposeAndMultiAssign allocates a memory region and assigns it to multiple blade ports.
+// This is the DRA shared memory path: allocate without assigning, then multi-assign.
+func (b *Blade) ComposeAndMultiAssign(ctx context.Context, req *RequestComposeAndMultiAssign) (*openapi.MemoryRegion, error) {
+	logger := klog.FromContext(ctx)
+	logger.V(4).Info(">>>>>> ComposeAndMultiAssign:", "portIds", req.PortIds, "SizeMiB", req.SizeMib, "Qos", req.Qos, "shareCount", req.ShareCount, "bladeId", b.Id)
+
+	// Step 1: Find resources by QoS
+	for _, resource := range b.Resources {
+		_, err := resource.GetDetails(ctx)
+		if err != nil {
+			newErr := fmt.Errorf("get details failure on blade [%s] resource [%s]: %w", b.Id, resource.Id, err)
+			logger.Error(newErr, "failure: compose and multi-assign")
+			return nil, &common.RequestError{StatusCode: err.(*common.RequestError).StatusCode, Err: newErr}
+		}
+	}
+
+	resourceIds := b.findResourcesByQoS(req.SizeMib, req.Qos)
+	if resourceIds == nil {
+		newErr := fmt.Errorf("unable to find resources by qos during compose and multi-assign: appliance [%s] blade [%s] request [%v]", b.ApplianceId, b.Id, req)
+		logger.Error(newErr, "failure: compose and multi-assign")
+		return nil, &common.RequestError{StatusCode: common.StatusBladeGetMemoryResourceBlocksFailure, Err: newErr}
+	}
+
+	// Step 2: Compose memory by resource without assigning (empty portId)
+	memoryRegion, err := b.ComposeMemoryByResource(ctx, "", resourceIds)
+	if err != nil {
+		newErr := fmt.Errorf("compose memory by resource failure during compose and multi-assign: %w", err)
+		logger.Error(newErr, "failure: compose and multi-assign")
+		return nil, &common.RequestError{StatusCode: common.StatusComposeMemoryByResourceFailure, Err: newErr}
+	}
+
+	// Step 3: Assign to each port
+	mappedHostList := make([]openapi.MappedHostEntry, 0, len(req.PortIds))
+	sizeBytes := int64(req.SizeMib) * 1024 * 1024
+
+	for _, portId := range req.PortIds {
+		host := req.Hosts[portId]
+
+		if host != nil {
+			// Resolve hostPortId from the blade port's LinkedPortUri.
+			hostPortId := ""
+			port, pErr := b.GetPortById(ctx, portId)
+			if pErr == nil && port != nil {
+				portDetails, dErr := port.GetDetails(ctx)
+				if dErr == nil && portDetails.LinkedPortUri != "" {
+					_, hostPortId, _ = parseHostPortUri(portDetails.LinkedPortUri)
+				}
+			}
+
+			// Materialize DAX on the resolved host.
+			resolvedBdf, matErr := MaterializeDAX(ctx, host, hostPortId, memoryRegion.Id, sizeBytes, 0)
+			if matErr != nil {
+				logger.V(1).Info("warning: MaterializeDAX failed (non-fatal)",
+					"memoryId", memoryRegion.Id, "portId", portId, "hostId", host.Id, "err", matErr)
+			}
+
+			mappedHostList = append(mappedHostList, openapi.MappedHostEntry{
+				HostId:      host.Id,
+				BladePortId: portId,
+				HostPortId:  hostPortId,
+				DaxDevice:   resolvedBdf,
+				State:       "requested",
+			})
+		} else {
+			// No host resolved — use standard backend assign.
+			requestAssign := RequestAssignMemory{
+				MemoryId:  memoryRegion.Id,
+				PortId:    portId,
+				Operation: "assign",
+			}
+
+			_, errAssign := b.AssignMemory(ctx, &requestAssign)
+			if errAssign != nil {
+				newErr := fmt.Errorf("assign memory failure for port %s during compose and multi-assign: %w", portId, errAssign)
+				logger.Error(newErr, "partial success: compose and multi-assign")
+				memoryRegion.MappedHostList = mappedHostList
+				return memoryRegion, &common.RequestError{StatusCode: common.StatusComposePartialSuccess, Err: newErr}
+			}
+
+			// Resolve the host from the blade port's LinkedPortUri
+			port, err := b.GetPortById(ctx, portId)
+			if err == nil && port != nil {
+				portDetails, err := port.GetDetails(ctx)
+				if err == nil && portDetails.LinkedPortUri != "" {
+					hostId, hostPortId, parseErr := parseHostPortUri(portDetails.LinkedPortUri)
+					if parseErr == nil {
+						mappedHostList = append(mappedHostList, openapi.MappedHostEntry{
+							HostId:      hostId,
+							BladePortId: portId,
+							HostPortId:  hostPortId,
+							DaxDevice:   "",
+							State:       "requested",
+						})
+					}
+				}
+			}
+		}
+	}
+
+	// Step 4: Set mappedHostList and allocationId on the memory region
+	memoryRegion.MappedHostList = mappedHostList
+
+	// Step 5: Set mappedHostList and allocationId on the BladeMemory cache object
+	memory, err := b.GetMemoryById(ctx, memoryRegion.Id)
+	if err == nil && memory != nil {
+		memory.mappedHostList = mappedHostList
+		memory.allocationId = memoryRegion.AllocationId
+	}
+
+	logger.V(2).Info("success: compose and multi-assign", "memoryId", memoryRegion.Id, "portCount", len(req.PortIds), "mappedHosts", len(mappedHostList), "bladeId", b.Id)
+
+	return memoryRegion, nil
+}
+
 func (b *Blade) FreeMemoryById(ctx context.Context, memoryId string) (*openapi.MemoryRegion, error) {
 	logger := klog.FromContext(ctx)
 	logger.V(4).Info(">>>>>> FreeMemory: ", "memoryId", memoryId, "bladeId", b.Id, "applianceId", b.ApplianceId)
@@ -318,6 +443,30 @@ func (b *Blade) FreeMemoryById(ctx context.Context, memoryId string) (*openapi.M
 		newErr := fmt.Errorf("get memory by id (backend) failure on appliance [%s] blade [%s] memory [%s]: %w", b.ApplianceId, b.Id, memoryId, getMemoryErr)
 		logger.Error(newErr, "failure: free memory by id")
 		return nil, &common.RequestError{StatusCode: common.StatusBladeGetMemoryByIdFailure, Err: newErr}
+	}
+
+	// DRA path: unmaterialize DAX on all mapped hosts, then unassign
+	bMemory, _ := b.GetMemoryById(ctx, memoryId)
+	if bMemory != nil && len(bMemory.mappedHostList) > 0 {
+		for _, mh := range bMemory.mappedHostList {
+			// Unmaterialize DAX on the host side first.
+			if host, ok := deviceCache.GetHostByIdOk(mh.HostId); ok {
+				if err := UnmaterializeDAX(ctx, host, mh.DaxDevice, memoryId); err != nil {
+					logger.V(1).Info("warning: UnmaterializeDAX failed (non-fatal)",
+						"memoryId", memoryId, "hostId", mh.HostId, "cxlBdf", mh.DaxDevice, "err", err)
+				}
+			}
+
+			unassignReq := RequestAssignMemory{
+				MemoryId:  memoryId,
+				PortId:    mh.BladePortId,
+				Operation: "unassign",
+			}
+			_, unassignErr := b.AssignMemory(ctx, &unassignReq)
+			if unassignErr != nil {
+				logger.V(2).Info("warning: unassign mapped host failed during free", "memoryId", memoryId, "portId", mh.BladePortId, "err", unassignErr)
+			}
+		}
 	}
 
 	// If present, remove the assigned port before deallocating the memory region

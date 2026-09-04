@@ -1,4 +1,4 @@
-// Copyright (c) 2024 Seagate Technology LLC and/or its Affiliates
+// Copyright (c) 2024-2026 Seagate Technology LLC and/or its Affiliates
 /*
 Composable Fabric Manager Service OpenAPI
 
@@ -305,6 +305,12 @@ func (cfm *CfmApiService) BladesComposeMemory(ctx context.Context, applianceId s
 	logger := klog.FromContext(ctx)
 	logger.V(4).Info("###### BladesComposeMemory: ", "applianceId", applianceId, "bladeId", bladeId)
 
+	// Detect shared memory path
+	isDRA := composeMemoryRequest.ShareCount > 1 || composeMemoryRequest.ClaimUid != ""
+	if isDRA {
+		return cfm.bladesComposeMemoryShared(ctx, applianceId, bladeId, composeMemoryRequest)
+	}
+
 	appliance, err := manager.GetApplianceById(ctx, applianceId)
 	if err != nil {
 		return formatErrorResp(ctx, err.(*common.RequestError))
@@ -331,6 +337,96 @@ func (cfm *CfmApiService) BladesComposeMemory(ctx context.Context, applianceId s
 	}
 
 	return openapi.Response(http.StatusCreated, memory), nil
+}
+
+// bladesComposeMemoryShared handles the shared memory compose path.
+// It solves for blade ports and connected hosts, then composes and multi-assigns.
+func (cfm *CfmApiService) bladesComposeMemoryShared(ctx context.Context, applianceId string, bladeId string, composeMemoryRequest openapi.ComposeMemoryRequest) (openapi.ImplResponse, error) {
+	logger := klog.FromContext(ctx)
+	logger.V(4).Info("###### bladesComposeMemoryShared: ", "applianceId", applianceId, "bladeId", bladeId, "shareCount", composeMemoryRequest.ShareCount, "claimUid", composeMemoryRequest.ClaimUid)
+
+	appliance, err := manager.GetApplianceById(ctx, applianceId)
+	if err != nil {
+		return formatErrorResp(ctx, err.(*common.RequestError))
+	}
+
+	blade, err := appliance.GetBladeById(ctx, bladeId)
+	if err != nil {
+		return formatErrorResp(ctx, err.(*common.RequestError))
+	}
+
+	// Get all registered hosts
+	hosts := manager.GetAllHosts()
+
+	// Build the shared memory request
+	req := manager.SharedmemRequest{
+		MemorySizeMiB:  composeMemoryRequest.MemorySizeMiB,
+		Qos:            composeMemoryRequest.QoS,
+		ShareCount:     composeMemoryRequest.ShareCount,
+		CandidateHosts: composeMemoryRequest.CandidateHosts,
+		ClaimUid:       composeMemoryRequest.ClaimUid,
+	}
+
+	// Run the solver to select blade ports and connected hosts
+	solveResp, err := manager.SharedmemSolve(req, blade, hosts)
+	if err != nil {
+		logger.Error(err, "failure: sharedmemSolve")
+		return formatErrorResp(ctx, &common.RequestError{StatusCode: common.StatusComposeMemoryByResourceFailure, Err: err})
+	}
+
+	// Build the multi-assign request from solver output
+	multiAssignReq := &manager.RequestComposeAndMultiAssign{
+		PortIds:        solveResp.BladePortIds,
+		Hosts:          solveResp.Hosts,
+		SizeMib:        req.MemorySizeMiB,
+		Qos:            req.Qos,
+		CandidateHosts: req.CandidateHosts,
+		ShareCount:     req.ShareCount,
+		ClaimUid:       req.ClaimUid,
+	}
+
+	// Compose and multi-assign
+	memoryRegion, err := blade.ComposeAndMultiAssign(ctx, multiAssignReq)
+	if err != nil {
+		if memoryRegion != nil {
+			return openapi.Response(http.StatusPartialContent, memoryRegion), nil
+		}
+		return formatErrorResp(ctx, err.(*common.RequestError))
+	}
+
+	// Set the allocation ID from the solver
+	memoryRegion.AllocationId = solveResp.AllocationID
+
+	// Create sharedmemAllocation and reserve in the store
+	alloc := &manager.SharedmemAllocation{
+		AllocationID: solveResp.AllocationID,
+		MemoryId:     memoryRegion.Id,
+		BladeId:      blade.Id,
+		ApplianceId:  appliance.Id,
+		ShareCount:   req.ShareCount,
+		ClaimUid:     req.ClaimUid,
+	}
+
+	// Build the per-host allocations from the mapped host list
+	for _, mhe := range memoryRegion.MappedHostList {
+		alloc.MappedHosts = append(alloc.MappedHosts, manager.SharedmemHostAllocation{
+			HostId:      mhe.HostId,
+			BladePortId: mhe.BladePortId,
+			HostPortId:  mhe.HostPortId,
+			DaxDevice:   mhe.DaxDevice,
+			State:       mhe.State,
+		})
+	}
+
+	// Reserve the allocation in the shared memory store
+	if err := manager.SharedmemStoreInstance().Reserve(alloc); err != nil {
+		logger.Error(err, "warning: failed to reserve allocation in sharedmemStore", "allocationId", solveResp.AllocationID)
+		// Don't fail the compose — the allocation is still valid
+	}
+
+	logger.V(2).Info("success: bladesComposeMemoryShared", "memoryId", memoryRegion.Id, "allocationId", solveResp.AllocationID, "shareCount", req.ShareCount)
+
+	return openapi.Response(http.StatusCreated, memoryRegion), nil
 }
 
 // BladesComposeMemoryByResource -
@@ -422,6 +518,15 @@ func (cfm *CfmApiService) BladesFreeMemoryById(ctx context.Context, applianceId 
 	blade, err := appliance.GetBladeById(ctx, bladeId)
 	if err != nil {
 		return formatErrorResp(ctx, err.(*common.RequestError))
+	}
+
+	// Release the sharedmem store entry before freeing
+	bMemory, _ := blade.GetMemoryById(ctx, memoryId)
+	if bMemory != nil {
+		details, _ := bMemory.GetDetails(ctx)
+		if details.AllocationId != "" {
+			_ = manager.SharedmemStoreInstance().Release(details.AllocationId)
+		}
 	}
 
 	memory, err := blade.FreeMemoryById(ctx, memoryId)

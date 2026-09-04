@@ -1,0 +1,46 @@
+# The single shared CXL memory region backing both vLLM replicas' KV cache.
+#
+# This is the whole point of the demo. In the hard-passed llm-d config each pod
+# got /dev/dax0.0 via a hostPath volume — a device the cluster knew nothing about,
+# with a size and path baked into the vLLM args. Here the pods request capacity
+# and Kubernetes hands them a device:
+#
+#   1. The scheduler allocates this claim from the dra-plugin's ResourceSlice
+#      (one per blade, scoped to every node connected to that blade's ports).
+#   2. The dra-plugin's ClaimController calls cfm-service ComposeMemory, which
+#      carves a region off the blade and maps it to share-count blade ports.
+#   3. Each mapped host's cxl-host materializes a device_dax node and writes a CDI
+#      spec named cxl.seagate.com/dax=<memoryId>.
+#   4. The kubelet injects that CDI device into the container, along with
+#      CXL_DAX_DEVICE / CXL_DAX_SIZE / CXL_DAX_OFFSET env vars.
+#
+# Both replicas name this same claim, so they share one allocation ID and one
+# region — writes to the KV cache from one replica are visible to the other.
+#
+# Placeholders (__NAME__ etc.) are substituted by start_vllm_dra_demo.sh from
+# config/demo-params.sh.
+apiVersion: resource.k8s.io/v1
+kind: ResourceClaim
+metadata:
+  name: __NAME__
+  namespace: __NAMESPACE__
+  labels:
+    app.kubernetes.io/part-of: vllm-dra-demo
+  annotations:
+    # Region size. 524288 MiB = 512 GiB, the blade's full shared capacity.
+    dra.cfm.seagate.com/capacity-mib: "__CAPACITY_MIB__"
+    # How many blade ports the region is mapped to at once. Must be >= the number
+    # of distinct nodes running replicas, or a replica lands on a node with no DAX
+    # device for this allocation. The dra-plugin offers cfm-service every host
+    # connected to the blade as a candidate when share-count > 1.
+    dra.cfm.seagate.com/share-count: "__SHARE_COUNT__"
+    dra.cfm.seagate.com/qos: "__QOS__"
+spec:
+  devices:
+    requests:
+      - name: cxl-memory
+        exactly:
+          deviceClassName: __DEVICE_CLASS__
+          selectors:
+            - cel:
+                expression: 'device.driver == "cfm-dra-plugin.cxl.seagate.com"'

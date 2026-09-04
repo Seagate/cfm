@@ -1,4 +1,4 @@
-// Copyright (c) 2024 Seagate Technology LLC and/or its Affiliates
+// Copyright (c) 2024-2026 Seagate Technology LLC and/or its Affiliates
 
 package manager
 
@@ -613,3 +613,13 @@ func ResyncHostById(ctx context.Context, hostId string) (*Host, error) {
 ////////////////////////////////////
 //////// Helper Functions //////////
 ////////////////////////////////////
+
+// GetAllHosts returns all registered hosts as a slice.
+func GetAllHosts() []*Host {
+	hosts := deviceCache.GetHosts()
+	result := make([]*Host, 0, len(hosts))
+	for _, h := range hosts {
+		result = append(result, h)
+	}
+	return result
+}

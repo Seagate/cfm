@@ -1716,6 +1716,18 @@ components:
         QoS:
           $ref: "#/components/schemas/qos"
           description: Quality of Service represents the performance of the memory region. Supported values are 1,2,4 and 8.
+        shareCount:
+          type: integer
+          minimum: 1
+          description: Number of hosts to share this memory region across (DRA). Default 1 means single-host allocation.
+        candidateHosts:
+          type: array
+          description: List of candidate host IDs eligible for this DRA allocation
+          items:
+            type: string
+        claimUid:
+          type: string
+          description: Kubernetes ResourceClaim UID for DRA tracking
     composeMemoryByResourceRequest:
       type: object
       required: [memoryResources]
@@ -1763,6 +1775,30 @@ components:
           $ref: "#/components/schemas/id"
         mappedHostPort:
           $ref: "#/components/schemas/id"
+        mappedHostList:
+          type: array
+          description: List of hosts this memory region is assigned to (for shared/DRA allocations)
+          items:
+            $ref: "#/components/schemas/mappedHostEntry"
+        allocationId:
+          type: string
+          description: DRA allocation UUID linking this memory region to a K8s ResourceClaim
+    mappedHostEntry:
+      type: object
+      description: Single host entry in a shared memory region mapping
+      properties:
+        hostId:
+          $ref: "#/components/schemas/id"
+        bladePortId:
+          $ref: "#/components/schemas/id"
+        hostPortId:
+          $ref: "#/components/schemas/id"
+        daxDevice:
+          type: string
+          description: Path to the local DAX device on this host
+        state:
+          type: string
+          description: Materialization state for this host (requested, reserved, committed, materializing, ready, releasing, released, failed)
     serviceInformation:
       type: object
       required: [version,resources]

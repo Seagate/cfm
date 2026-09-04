@@ -1,0 +1,54 @@
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ include "cfm-dra-plugin.fullname" . }}
+  labels:
+    {{- include "cfm-dra-plugin.labels" . | nindent 4 }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ include "cfm-dra-plugin.fullname" . }}
+  labels:
+    {{- include "cfm-dra-plugin.labels" . | nindent 4 }}
+rules:
+  # ResourceSlice CRUD for publishing device topology
+  - apiGroups: ["resource.k8s.io"]
+    resources: ["resourceslices"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+  # ResourceClaim read + status update for controller.
+  # update/patch on the main resource are needed to add/remove the free-memory
+  # finalizer, to compare-and-set the owner annotation that elects which instance
+  # composes a shared claim, and to persist the allocation annotation.
+  - apiGroups: ["resource.k8s.io"]
+    resources: ["resourceclaims"]
+    verbs: ["get", "list", "watch", "update", "patch"]
+  - apiGroups: ["resource.k8s.io"]
+    resources: ["resourceclaims/status"]
+    verbs: ["get", "update", "patch"]
+  - apiGroups: ["resource.k8s.io"]
+    resources: ["resourceclaims/finalizers"]
+    verbs: ["update"]
+  # Node read for label selection
+  - apiGroups: [""]
+    resources: ["nodes"]
+    verbs: ["get", "list", "watch"]
+  # Pod read for debugging
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["get", "list", "watch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ include "cfm-dra-plugin.fullname" . }}
+  labels:
+    {{- include "cfm-dra-plugin.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ include "cfm-dra-plugin.fullname" . }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "cfm-dra-plugin.fullname" . }}
+    namespace: {{ .Release.Namespace }}

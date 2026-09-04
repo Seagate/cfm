@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Seagate Technology LLC and/or its Affiliates
+
 package common
 
 import "cfm/pkg/openapi"

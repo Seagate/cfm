@@ -1,4 +1,4 @@
-// Copyright (c) 2024 Seagate Technology LLC and/or its Affiliates
+// Copyright (c) 2024-2026 Seagate Technology LLC and/or its Affiliates
 
 package backend
 
@@ -43,6 +43,7 @@ type httpfishService struct {
 // Supported interfaces
 const (
 	HttpfishServiceName string = "httpfish"
+	MockfishServiceName string = "mockfish"
 )
 
 // NewBackendInterface : To return specific implementation of backend service interface
@@ -51,6 +52,10 @@ func NewBackendInterface(service string, parameters map[string]string) (BackendO
 	if err == nil {
 		if service == HttpfishServiceName {
 			return &httpfishService{service: localService}, nil
+		}
+		if service == MockfishServiceName {
+			topo := loadMockTopology()
+			return newMockfishService(localService, topo), nil
 		}
 		return nil, errors.New("Invalid service: " + service)
 	}

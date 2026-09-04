@@ -1,0 +1,51 @@
+# Slim Dockerfile for cfm-service (no webui) for K8s deployment
+# Reuses the same api-gen and go build stages as the main Dockerfile.
+
+FROM openapitools/openapi-generator-cli:v7.0.0 AS api-gen
+
+ENV OPENAPI_YAML=api/cfm-openapi.yaml
+ENV OPENAPI_REDFISH_YAML=api/redfish-openapi.yaml
+ENV BASEPATH=/cfm
+
+COPY . ${BASEPATH}
+
+RUN docker-entrypoint.sh validate -i ${BASEPATH}/${OPENAPI_YAML}
+RUN docker-entrypoint.sh validate -i ${BASEPATH}/${OPENAPI_REDFISH_YAML}
+
+RUN docker-entrypoint.sh generate -i ${BASEPATH}/${OPENAPI_YAML} -g go-server -o ${BASEPATH}/pkg/openapi --additional-properties=sourceFolder=,outputAsLibrary=true,router=mux,serverPort=8080,enumClassPrefix=true -t ${BASEPATH}/api/templates/go-server --skip-validate-spec
+
+RUN docker-entrypoint.sh generate -i ${BASEPATH}/${OPENAPI_YAML} -g go -o ${BASEPATH}/pkg/client -p isGoSubmodule=true,withGoMod=false --package-name client --ignore-file-override ${BASEPATH}/api/ignore/.openapi-generator-ignore-client -t ${BASEPATH}/api/templates/go
+RUN	rm ${BASEPATH}/pkg/client/go.mod
+RUN	rm ${BASEPATH}/pkg/client/go.sum
+
+RUN docker-entrypoint.sh generate -i ${BASEPATH}/${OPENAPI_REDFISH_YAML} -g go-server -o ${BASEPATH}/pkg/redfishapi --package-name redfishapi --additional-properties=sourceFolder=,outputAsLibrary=true,router=mux,serverPort=8080,enumClassPrefix=true -t ${BASEPATH}/api/templates/go-server --skip-validate-spec
+
+FROM golang:1.26.0-alpine AS go
+
+ENV BASEPATH=/cfm
+RUN apk add --no-cache git make
+
+COPY --from=api-gen ${BASEPATH} ${BASEPATH}
+
+WORKDIR ${BASEPATH}
+
+RUN gofmt -w ${BASEPATH}
+RUN git apply api/patch/*.redfish.patch
+
+RUN go build -o cfm-service -ldflags "-X main.buildTime=$(date -u '+%Y-%m-%dT%H:%M:%S')" ./cmd/cfm-service/main.go
+RUN go build -o cfm-cli -ldflags "-X main.buildTime=$(date -u '+%Y-%m-%dT%H:%M:%S')" ./cmd/cfm-cli/main.go
+
+FROM alpine:latest
+
+RUN apk add --no-cache ca-certificates openssl bash curl jq
+
+COPY --from=go /cfm/cfm-service /cfm/cfm-service
+COPY --from=go /cfm/cfm-cli /cfm/cfm-cli
+
+# Symlink so the service finds cfmdatastore.json at the default path
+RUN ln -s /var/lib/cfm/cfmdatastore.json /cfm/cfmdatastore.json
+
+LABEL org.opencontainers.image.source=https://github.com/seagate/cfm
+
+WORKDIR /cfm
+ENTRYPOINT ["/cfm/cfm-service"]

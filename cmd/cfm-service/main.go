@@ -1,4 +1,4 @@
-// Copyright (c) 2024 Seagate Technology LLC and/or its Affiliates
+// Copyright (c) 2024-2026 Seagate Technology LLC and/or its Affiliates
 
 package main
 
@@ -133,33 +133,42 @@ func GenerateCfmServer(ctx context.Context, settings *common.Settings, handler *
 		return nil, fmt.Errorf("failure: setting environment variable: %v", err)
 	}
 
-	// Generate the keys
-	cert, certPEM, keyPEM, err := security.GenerateSelfSignedCert()
-	if err != nil {
-		return nil, fmt.Errorf("failure: tls (self-signed) certificate generation: %v", err)
-	}
+	var cert *tls.Certificate
+	var certPEM, keyPEM []byte
 
-	// Write the certificate to a file
-	err = os.WriteFile(security.SEAGATE_CFM_SERVICE_CRT_FILEPATH, []byte(certPEM), 0644)
-	if err != nil {
-		return nil, fmt.Errorf("failure: tls cert file save: %v", err)
-	}
-	logger.V(2).Info(fmt.Sprintf("cfm tls (self-signed) cert file saved to: %s ", security.SEAGATE_CFM_SERVICE_CRT_FILEPATH))
+	_, errService := os.Stat(security.SEAGATE_CFM_SERVICE_CRT_FILEPATH)
+	_, errWebui := os.Stat(security.SEAGATE_CFM_CRT_FILEPATH)
+	_, errKey := os.Stat(security.SEAGATE_CFM_KEY_FILEPATH)
+	allExist := !os.IsNotExist(errService) && !os.IsNotExist(errWebui) && !os.IsNotExist(errKey)
 
-	// Update CA certificates to make the client side trust
-	cmd := exec.Command("update-ca-certificates") // This assumes the above self-signed .crt file is written to the correct location
-	cmd.Stdout = os.Stdout
-	cmd.Stderr = os.Stderr
-	if err := cmd.Run(); err != nil {
-		return nil, fmt.Errorf("failure: update CA certificates: %v", err)
-	}
+	if allExist {
+		logger.V(2).Info("cfm tls cert/key already exist, loading existing cert")
+		certPEM, err = os.ReadFile(security.SEAGATE_CFM_CRT_FILEPATH)
+		if err != nil {
+			return nil, fmt.Errorf("failure: reading existing tls cert file: %v", err)
+		}
+		keyPEM, err = os.ReadFile(security.SEAGATE_CFM_KEY_FILEPATH)
+		if err != nil {
+			return nil, fmt.Errorf("failure: reading existing tls key file: %v", err)
+		}
+		tlsCert, err := tls.X509KeyPair(certPEM, keyPEM)
+		if err != nil {
+			return nil, fmt.Errorf("failure: loading tls cert/key pair: %v", err)
+		}
+		cert = &tlsCert
+	} else {
+		cert, certPEM, keyPEM, err = security.GenerateSelfSignedCert()
+		if err != nil {
+			return nil, fmt.Errorf("failure: tls (self-signed) certificate generation: %v", err)
+		}
 
-	// If in production model(in docker container, webui starts inside cfm-service), reuse the self-signed certificate for webui
-	// Write the certificate and key to a file for webui to use
-	logger.V(2).Info(fmt.Sprintf("settings Webui: %t ", settings.Webui))
-	if settings.Webui {
-		// Create the directory if it doesn't exist
-		err := os.MkdirAll("/etc/certs", 0700)
+		err = os.WriteFile(security.SEAGATE_CFM_SERVICE_CRT_FILEPATH, []byte(certPEM), 0644)
+		if err != nil {
+			return nil, fmt.Errorf("failure: tls cert file save: %v", err)
+		}
+		logger.V(2).Info(fmt.Sprintf("cfm tls (self-signed) cert file saved to: %s ", security.SEAGATE_CFM_SERVICE_CRT_FILEPATH))
+
+		err = os.MkdirAll("/etc/certs", 0700)
 		if err != nil {
 			return nil, fmt.Errorf("failure: creating directory: %v", err)
 		}
@@ -171,9 +180,17 @@ func GenerateCfmServer(ctx context.Context, settings *common.Settings, handler *
 		if err != nil {
 			return nil, fmt.Errorf("failure: key file save for webui: %v", err)
 		}
+
+		cmd := exec.Command("update-ca-certificates")
+		cmd.Stdout = os.Stdout
+		cmd.Stderr = os.Stderr
+		if err := cmd.Run(); err != nil {
+			return nil, fmt.Errorf("failure: update CA certificates: %v", err)
+		}
 	}
 
-	// Configure the server
+	logger.V(2).Info(fmt.Sprintf("settings Webui: %t ", settings.Webui))
+
 	server := &http.Server{
 		Addr: ":" + settings.Port,
 		TLSConfig: &tls.Config{

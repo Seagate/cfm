@@ -1,0 +1,42 @@
+# CFM DRA Plugin - Helm chart values
+
+# CFM service connection
+cfmService:
+  url: "http://cfm-service.cfm-system.svc.cluster.local:8080"
+
+# DRA device class name. This is a Kubernetes object name, so it must be a DNS
+# subdomain — it cannot contain a "/". ResourceClaims reference it verbatim as
+# spec.devices.requests[].exactly.deviceClassName.
+deviceClassName: "cfm-shared-memory"
+
+# The DeviceClass object claims reference. Nothing else in the suite creates it,
+# so leave this on unless you manage the DeviceClass out of band.
+deviceClass:
+  create: true
+
+# Reconciliation interval for checking allocation state
+reconcileInterval: "30s"
+
+# Klog verbosity level (0-4)
+logLevel: 2
+
+# Container image
+image:
+  repository: ghcr.io/seagate/cfm-dra-plugin
+  pullPolicy: IfNotPresent
+  # tag defaults to Chart.appVersion
+
+# Resource limits
+resources:
+  requests:
+    cpu: 100m
+    memory: 128Mi
+  limits:
+    cpu: 500m
+    memory: 256Mi
+
+# Node selector for which nodes to run the plugin on
+nodeSelector: {}
+
+# Tolerations for scheduling on master/control-plane nodes
+tolerations: []

@@ -1,0 +1,88 @@
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: {{ include "cfm-dra-plugin.fullname" . }}
+  labels:
+    {{- include "cfm-dra-plugin.labels" . | nindent 4 }}
+spec:
+  selector:
+    matchLabels:
+      {{- include "cfm-dra-plugin.selectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "cfm-dra-plugin.selectorLabels" . | nindent 8 }}
+    spec:
+      serviceAccountName: {{ include "cfm-dra-plugin.fullname" . }}
+      hostNetwork: {{ .Values.hostNetwork | default false }}
+      initContainers:
+        # The plugin runs as UID 1000 with a read-only root filesystem, so it
+        # cannot create its own directories under the root-owned kubelet paths.
+        # Pre-create and chown both: the plugin data directory (socket-dir) and
+        # the plugins-registry directory kubeletplugin.Start writes its
+        # registration socket into. Without the registry directory the driver
+        # never registers and pods using its claims hang in ContainerCreating.
+        - name: prepare-socket-dir
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command:
+            - sh
+            - -c
+            - |
+              mkdir -p /var/lib/kubelet/plugins/cfm-dra-plugin.cxl.seagate.com
+              chown 1000:1000 /var/lib/kubelet/plugins/cfm-dra-plugin.cxl.seagate.com
+              mkdir -p /var/lib/kubelet/plugins_registry
+              chown 1000:1000 /var/lib/kubelet/plugins_registry
+          securityContext:
+            runAsUser: 0
+          volumeMounts:
+            - name: plugin-socket
+              mountPath: /var/lib/kubelet/plugins
+            - name: plugin-registry
+              mountPath: /var/lib/kubelet/plugins_registry
+      containers:
+        - name: dra-plugin
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args:
+            - -cfm-service-url={{ .Values.cfmService.url }}
+            - -node-name=$(NODE_NAME)
+            - -device-class-name={{ .Values.deviceClassName }}
+            - -reconcile-interval={{ .Values.reconcileInterval }}
+            - -log-level={{ .Values.logLevel }}
+            - -socket-dir=/var/lib/kubelet/plugins/cfm-dra-plugin.cxl.seagate.com
+            - -pod-name=$(POD_NAME)
+          env:
+            - name: NODE_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: spec.nodeName
+            - name: POD_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+          volumeMounts:
+            - name: plugin-socket
+              mountPath: /var/lib/kubelet/plugins
+            - name: plugin-registry
+              mountPath: /var/lib/kubelet/plugins_registry
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+            runAsUser: 1000
+      volumes:
+        - name: plugin-socket
+          hostPath:
+            path: /var/lib/kubelet/plugins
+            type: DirectoryOrCreate
+        - name: plugin-registry
+          hostPath:
+            path: /var/lib/kubelet/plugins_registry
+            type: DirectoryOrCreate
+      tolerations:
+        {{- toYaml .Values.tolerations | nindent 8 }}
+      nodeSelector:
+        {{- toYaml .Values.nodeSelector | nindent 8 }}

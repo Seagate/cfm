@@ -1,4 +1,4 @@
-// Copyright (c) 2024 Seagate Technology LLC and/or its Affiliates
+// Copyright (c) 2024-2026 Seagate Technology LLC and/or its Affiliates
 
 package cxl_host
 
@@ -537,6 +537,15 @@ func (s *CxlHostApiService) RedfishV1FabricsFabricIdSwitchesSwitchIdPortsPortIdG
 		},
 	}
 
+	// Expose the CXL device BDF linked to this port for targeted DAX materialization.
+	if bdf := GetPortBDF(portId); bdf != "" {
+		resource.Oem = map[string]interface{}{
+			"Seagate": map[string]interface{}{
+				"PcieDeviceBdf": bdf,
+			},
+		}
+	}
+
 	return redfishapi.Response(http.StatusOK, resource), nil
 }
 
@@ -857,16 +866,27 @@ func (s *CxlHostApiService) RedfishV1ChassisChassisIdMemoryDomainsMemoryDomainId
 		memMiB := mem.MemTotal >> 10 // MemTotal is in KiB
 		resource.MemoryChunkSizeMiB = &memMiB
 	} else {
-		memAddr := GetCxlAddressInfoMiB(BDtoBDF(memoryChunksId))
+		bdf := BDtoBDF(memoryChunksId)
+		memAddr := GetCxlAddressInfoMiB(bdf)
 		resource.AddressRangeOffsetMiB = &memAddr.BaseAddress
 		resource.MemoryChunkSizeMiB = &memAddr.Size
 
-		resource.Links.Endpoints = append(resource.Links.Endpoints, redfishapi.OdataV4IdRef{OdataId: fmt.Sprintf("/redfish/v1/Chassis/%s/Memory/CXL%d", chassisId, CxlDevBDFtoIndex(BDtoBDF(memoryChunksId)))})
+		resource.Links.Endpoints = append(resource.Links.Endpoints, redfishapi.OdataV4IdRef{OdataId: fmt.Sprintf("/redfish/v1/Chassis/%s/Memory/CXL%d", chassisId, CxlDevBDFtoIndex(bdf))})
 		resource.Links.EndpointsodataCount = 1
 
 		resource.Links.CXLLogicalDevices = append(resource.Links.CXLLogicalDevices, redfishapi.OdataV4IdRef{OdataId: fmt.Sprintf("/redfish/v1/Chassis/%s/PCIeDevices/%s/CXLLogicalDevices/0", chassisId, memoryChunksId)})
 		resource.Links.CXLLogicalDevicesodataCount = 1
 
+		// Expose DAX region path and BDF via OEM extension for MaterializeDAX.
+		daxRegion := GetDaxRegionForBDF(bdf)
+		if daxRegion != "" {
+			resource.Oem = map[string]interface{}{
+				"Seagate": map[string]interface{}{
+					"DaxRegionPath": daxRegion,
+					"CxlBdf":        bdf,
+				},
+			}
+		}
 	}
 
 	return redfishapi.Response(http.StatusOK, resource), nil

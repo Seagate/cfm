@@ -1,4 +1,4 @@
-// Copyright (c) 2024 Seagate Technology LLC and/or its Affiliates
+// Copyright (c) 2024-2026 Seagate Technology LLC and/or its Affiliates
 
 package manager
 
@@ -57,6 +57,7 @@ func (p *CxlBladePort) GetDetails(ctx context.Context) (openapi.PortInformation,
 	logger := klog.FromContext(ctx)
 	logger.V(4).Info(">>>>>> GetDetails: ", "portId", p.Id, "bladeId", p.BladeId, "applianceId", p.ApplianceId)
 
+	var backendLinkedPortUri string
 	if !p.cacheUpdated {
 		req := backend.GetPortDetailsRequest{
 			PortId: p.Id,
@@ -68,6 +69,8 @@ func (p *CxlBladePort) GetDetails(ctx context.Context) (openapi.PortInformation,
 			logger.Error(newErr, "failure: get blade port details")
 			return openapi.PortInformation{}, &common.RequestError{StatusCode: common.StatusGetPortDetailsFailure, Err: newErr}
 		}
+
+		backendLinkedPortUri = response.PortInformation.LinkedPortUri
 
 		p.details = openapi.PortInformation{
 			Id:               response.PortInformation.Id,
@@ -84,6 +87,13 @@ func (p *CxlBladePort) GetDetails(ctx context.Context) (openapi.PortInformation,
 		}
 
 		p.ValidateCache()
+	} else if p.details.LinkedPortUri == "" {
+		// Cache is valid but LinkedPortUri was empty. Fetch from backend as fallback.
+		req := backend.GetPortDetailsRequest{PortId: p.Id}
+		response, err := p.backendOps.GetPortDetails(ctx, &backend.ConfigurationSettings{}, &req)
+		if err == nil && response != nil {
+			backendLinkedPortUri = response.PortInformation.LinkedPortUri
+		}
 	}
 
 	details := p.details // Use local copy to allow update of dynamic link outside of this objects cache
@@ -96,10 +106,18 @@ OUT:
 
 			if strings.EqualFold(port.CxlSn, cxlSn) { //NOTE: Do NOT call CxlHostPort.GetDetails here.  Creates inifinte loop.
 				details.LinkedPortUri = GetCfmUriHostPortId(host.Id, port.Id)
+				p.details.LinkedPortUri = details.LinkedPortUri // persist to cache
 				logger.V(2).Info("linked host port found", "uri", details.LinkedPortUri)
 				break OUT
 			}
 		}
+	}
+
+	// Fallback: use the backend's LinkedPortUri if no host was found in cache.
+	if details.LinkedPortUri == "" && backendLinkedPortUri != "" {
+		details.LinkedPortUri = backendLinkedPortUri
+		p.details.LinkedPortUri = backendLinkedPortUri // persist to cache
+		logger.V(2).Info("linked host port found via backend fallback", "uri", details.LinkedPortUri)
 	}
 
 	logger.V(2).Info("success: get cxl blade port details", "portId", p.Id, "bladeId", p.BladeId, "applianceId", p.ApplianceId)

@@ -1,4 +1,4 @@
-// Copyright (c) 2024 Seagate Technology LLC and/or its Affiliates
+// Copyright (c) 2024-2026 Seagate Technology LLC and/or its Affiliates
 
 package main
 
@@ -63,6 +63,7 @@ func main() {
 	}
 	DefaultApiService := cxl_host.NewCxlHostApiService()
 	DefaultApiController := redfishapi.NewDefaultAPIController(DefaultApiService)
+	cxl_host.InitDaxLifecycle()
 	OverrideAPIController := cxl_host.NewOverrideAPIController(DefaultApiService)
 	router := cxl_host.NewCxlHostRouter(ctx, OverrideAPIController, DefaultApiController)
 	log.Fatal(http.ListenAndServe(":"+settings.Port, router))

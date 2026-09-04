@@ -1,0 +1,94 @@
+# DRA plugin DaemonSet + ConfigMap for K8s validation
+# Runs on all nodes to advertise CXL shared memory capacity via DRA.
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: dra-plugin-config
+  namespace: __NAMESPACE__
+data:
+  cfm-service-url: "https://cfm-service.__NAMESPACE__.svc.cluster.local:8080"
+  device-class-name: "cfm-shared-memory"
+  reconcile-interval: "30s"
+  log-level: "2"
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: dra-plugin
+  namespace: __NAMESPACE__
+  labels:
+    app: dra-plugin
+spec:
+  selector:
+    matchLabels:
+      app: dra-plugin
+  template:
+    metadata:
+      labels:
+        app: dra-plugin
+    spec:
+      serviceAccountName: dra-plugin
+      imagePullSecrets:
+        - name: cfm-registry-secret
+      hostNetwork: false
+      initContainers:
+        - name: prepare-socket-dir
+          image: IMAGE_PLACEHOLDER
+          imagePullPolicy: Always
+          command: ["sh", "-c", "mkdir -p /var/lib/kubelet/plugins/cfm-dra-plugin.cxl.seagate.com && chown 1000:1000 /var/lib/kubelet/plugins/cfm-dra-plugin.cxl.seagate.com && mkdir -p /var/lib/kubelet/plugins_registry && chown 1000:1000 /var/lib/kubelet/plugins_registry"]
+          securityContext:
+            runAsUser: 0
+          volumeMounts:
+            - name: plugin-socket
+              mountPath: /var/lib/kubelet/plugins
+            - name: plugin-registry
+              mountPath: /var/lib/kubelet/plugins_registry
+      containers:
+        - name: dra-plugin
+          image: IMAGE_PLACEHOLDER
+          imagePullPolicy: Always
+          args:
+            - -cfm-service-url=https://cfm-service.__NAMESPACE__.svc.cluster.local:8080
+            - -node-name=$(NODE_NAME)
+            - -device-class-name=cfm-shared-memory
+            - -insecure-skip-verify
+            - -reconcile-interval=30s
+            - -log-level=2
+            - -socket-dir=/var/lib/kubelet/plugins/cfm-dra-plugin.cxl.seagate.com
+            - -pod-name=$(POD_NAME)
+          env:
+            - name: NODE_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: spec.nodeName
+            - name: POD_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              cpu: "1"
+              memory: 512Mi
+          volumeMounts:
+            - name: plugin-socket
+              mountPath: /var/lib/kubelet/plugins
+            - name: plugin-registry
+              mountPath: /var/lib/kubelet/plugins_registry
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+            runAsUser: 1000
+      volumes:
+        - name: plugin-socket
+          hostPath:
+            path: /var/lib/kubelet/plugins
+            type: DirectoryOrCreate
+        - name: plugin-registry
+          hostPath:
+            path: /var/lib/kubelet/plugins_registry
+            type: DirectoryOrCreate

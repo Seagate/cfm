@@ -1,0 +1,45 @@
+# vLLM decode model server for the DRA demo.
+#
+# Vendored from the llm-d repo rather than layered on it as a kustomize base:
+# kustomize cannot cleanly reference a base outside its own root, and llm-d is a
+# separate checkout. Sources mirrored here:
+#
+#   guides/optimized-baseline/modelserver/gpu/vllm/base/kustomization.yaml
+#   guides/optimized-baseline/modelserver/gpu/vllm/base/patch-vllm.yaml
+#   guides/recipes/modelserver/base/single-host/default/decode-deployment.yaml
+#   guides/recipes/modelserver/common/sa.yaml
+#   guides/recipes/modelserver/components/images/gpu-vllm/kustomization.yaml  (USER env var)
+#
+# The one functional change from llm-d is how the DAX device arrives: a shared
+# ResourceClaim instead of a hostPath CharDevice volume. See decode-deployment.yaml.
+#
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+resources:
+  - sa.yaml
+  - decode-deployment.yaml
+
+# Produces optimized-baseline-nvidia-gpu-vllm-decode / -sa, matching the names the
+# llm-d optimized-baseline guide renders.
+namePrefix: optimized-baseline-nvidia-gpu-vllm-
+
+# Labels used to identify and select model server pods.
+labels:
+  - pairs:
+      llm-d.ai/model: Qwen2.5-7B-Instruct
+      llm-d.ai/guide: optimized-baseline
+      llm-d.ai/accelerator-variant: gpu
+      llm-d.ai/accelerator-vendor: nvidia
+      llm-d.ai/engine-type: vllm
+    includeSelectors: true
+    includeTemplates: true
+
+# The vLLM image with the CXL KV-offload backend. Override with your own image.
+images:
+  - name: REPLACE_MODEL_SERVER_IMAGE
+    newName: your-registry.example.com/project/llm-d-kv-cache
+    newTag: latest
+
+configurations:
+  - namereference.yaml
