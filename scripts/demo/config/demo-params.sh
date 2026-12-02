@@ -2,8 +2,10 @@
 # Copyright (c) 2026 Seagate Technology LLC and/or its Affiliates
 # Licensed under the Apache License, Version 2.0. See LICENSE file.
 #
-# demo-params.sh - Shared variables for the vLLM-on-DRA demo.
-# Sourced by check_cluster.sh, start_vllm_dra_demo.sh, verify_demo.sh, stop_demo.sh.
+# demo-params.sh - Shared variables for the vLLM-on-DRA demos.
+# Sourced by check_cluster.sh, start_kv_cache_offload_demo.sh, verify_kv_cache_offload_demo.sh,
+# stop_kv_cache_offload_demo.sh, start_pd_disaggregation_demo.sh, verify_pd_disaggregation_demo.sh
+# and stop_pd_disaggregation_demo.sh.
 #
 # Every value is overridable from the environment. See README.md for the full table.
 #
@@ -12,9 +14,10 @@
 # Cluster layout
 # ---------------------------------------------------------------
 
-# Namespace for everything: cfm-service, dra-plugin, cxl-host, the
-# ResourceClaim, and the vLLM pods. The claim and the pods that consume it MUST
-# share a namespace — DRA does not allow cross-namespace claim references.
+# Namespace for everything: cfm-service, dra-plugin, cxl-host, the router
+# (P/D demo), the ResourceClaim, and the vLLM pods. The claim and the pods
+# that consume it MUST share a namespace — DRA does not allow cross-namespace
+# claim references.
 DEMO_NAMESPACE="${DEMO_NAMESPACE:-cfm-system}"
 
 # Worker nodes that have both an NVIDIA GPU and a CXL link to the CMA blade.
@@ -53,7 +56,7 @@ DEMO_DEVICE_CLASS="${DEMO_DEVICE_CLASS:-cfm-shared-memory}"
 # hostPath mount. This is also the model name callers pass to /v1/completions.
 DEMO_MODEL_PATH="${DEMO_MODEL_PATH:-/models/Qwen2.5-7B-Instruct}"
 
-# The default baked into vllm/decode-deployment.yaml. start_vllm_dra_demo.sh
+# The default baked into vllm-kv/decode-deployment.yaml. start_kv_cache_offload_demo.sh
 # rewrites it to DEMO_MODEL_PATH, so overriding the latter needs no file edits.
 DEMO_MODEL_PATH_DEFAULT="/models/Qwen2.5-7B-Instruct"
 
@@ -73,6 +76,44 @@ DEMO_VLLM_REPLICAS="${DEMO_VLLM_REPLICAS:-2}"
 
 # Rendered name of the decode Deployment (kustomize namePrefix + resource name).
 DEMO_VLLM_DEPLOYMENT="${DEMO_VLLM_DEPLOYMENT:-optimized-baseline-nvidia-gpu-vllm-decode}"
+
+# ---------------------------------------------------------------
+# P/D disaggregation demo (start_pd_disaggregation_demo.sh)
+# ---------------------------------------------------------------
+
+# Role-pinned placement: prefill (kv_producer) on the first worker, decode
+# (kv_consumer) on the second. Both must have a GPU and a CXL link, and each
+# must be a node the shared region is mapped to (DEMO_CLAIM_SHARE_COUNT >= 2).
+DEMO_PREFILL_NODE="${DEMO_PREFILL_NODE:-${DEMO_WORKER_NODES%% *}}"
+DEMO_DECODE_NODE="${DEMO_DECODE_NODE:-$(echo "$DEMO_WORKER_NODES" | awk '{print $2}')}"
+
+# Rendered P/D Deployment names (kustomize namePrefix + resource name in
+# vllm-pd/kustomization.yaml).
+DEMO_PD_PREFILL_DEPLOYMENT="${DEMO_PD_PREFILL_DEPLOYMENT:-pd-disaggregation-nvidia-gpu-vllm-prefill}"
+DEMO_PD_DECODE_DEPLOYMENT="${DEMO_PD_DECODE_DEPLOYMENT:-pd-disaggregation-nvidia-gpu-vllm-decode}"
+
+# llm-d router (standalone mode): Helm release name, chart, and pinned versions.
+# The EPP service the chart renders is "<release>-epp".
+DEMO_ROUTER_RELEASE="${DEMO_ROUTER_RELEASE:-pd-disaggregation}"
+DEMO_ROUTER_CHART="${DEMO_ROUTER_CHART:-oci://ghcr.io/llm-d/charts/llm-d-router-standalone}"
+DEMO_ROUTER_CHART_VERSION="${DEMO_ROUTER_CHART_VERSION:-v0.9.0}"
+DEMO_EPP_SERVICE="${DEMO_EPP_SERVICE:-${DEMO_ROUTER_RELEASE}-epp}"
+
+# Gateway API Inference Extension CRDs the router needs.
+DEMO_GAIE_VERSION="${DEMO_GAIE_VERSION:-v1.5.0}"
+
+# llm-d disagg sidecar (routing proxy) image, packed into the decode pod.
+# Built from the llm-d repo; override with your own registry.
+DEMO_SIDECAR_IMAGE="${DEMO_SIDECAR_IMAGE:-your-registry.example.com/project/llm-d-router-disagg-sidecar}"
+DEMO_SIDECAR_IMAGE_TAG="${DEMO_SIDECAR_IMAGE_TAG:-latest}"
+
+# Set to false to skip installing the NVIDIA device plugin and assume it is
+# already deployed and advertising nvidia.com/gpu on the worker nodes.
+DEMO_INSTALL_GPU_PLUGIN="${DEMO_INSTALL_GPU_PLUGIN:-true}"
+
+# Set to true to also remove the GAIE CRDs on teardown. They are cluster-scoped
+# and shared with any other llm-d guide on this cluster, so removal is opt-in.
+DEMO_DELETE_GAIE_CRDS="${DEMO_DELETE_GAIE_CRDS:-false}"
 
 # HuggingFace token. A dummy is fine: the model is served from the local share
 # and TRANSFORMERS_OFFLINE/HF_HUB_OFFLINE are set in the pod.
@@ -101,7 +142,7 @@ DEMO_PULL_SECRET="${DEMO_PULL_SECRET:-cfm-registry-secret}"
 # they are already running and registered (deploy.sh was run).
 DEMO_DEPLOY_CFM_STACK="${DEMO_DEPLOY_CFM_STACK:-true}"
 
-# Set to true to leave the CFM DRA stack running when stop_demo.sh tears the demo
+# Set to true to leave the CFM DRA stack running when stop_kv_cache_offload_demo.sh tears the demo
 # down, so the demo can be restarted quickly.
 DEMO_KEEP_CFM_STACK="${DEMO_KEEP_CFM_STACK:-false}"
 
@@ -134,7 +175,7 @@ DEMO_VLLM_TIMEOUT="${DEMO_VLLM_TIMEOUT:-900}"
 DEMO_CLAIM_TIMEOUT="${DEMO_CLAIM_TIMEOUT:-180}"
 
 # ---------------------------------------------------------------
-# Derived / internal
+# Derived (do not override)
 # ---------------------------------------------------------------
 
 DEMO_DRIVER_NAME="cfm-dra-plugin.cxl.seagate.com"

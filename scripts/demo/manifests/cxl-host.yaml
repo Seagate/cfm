@@ -1,4 +1,4 @@
-# cxl-host DaemonSet for K8s validation
+# cxl-host DaemonSet. Part of the vLLM-on-DRA demo.
 # Deploys cxl-host on worker nodes with CXL DAX devices.
 # The cxl-host exposes a Redfish interface that cfm-service uses
 # to perform MaterializeDAX/UnmaterializeDAX actions.

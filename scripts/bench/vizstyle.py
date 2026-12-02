@@ -34,13 +34,14 @@ FILL = "#f2f1ee"        # recessive box fill for schematics
 
 # ---------------------------------------------------------------- categorical
 # colour follows the entity, never its rank
-TIER_C = {"T0": "#eb6834", "T1": "#1baf7a", "T2": "#4a3aa7", "T4": "#2a78d6"}
-TIER_M = {"T0": "o", "T1": "s", "T2": "^", "T4": "D"}
+TIER_C = {"T0": "#eb6834", "T1": "#1baf7a", "T2": "#4a3aa7", "T3": "#d4a017", "T4": "#2a78d6"}
+TIER_M = {"T0": "o", "T1": "s", "T2": "^", "T3": "v", "T4": "D"}
 TIER_D = {"T0": (0, (5, 2)), "T1": (0, (1.5, 1.5)),
-          "T2": (0, (4, 1.5, 1, 1.5)), "T4": "solid"}
+          "T2": (0, (4, 1.5, 1, 1.5)), "T3": (0, (6, 1, 2, 1)), "T4": "solid"}
 TIER_N = {"T0": "T0  no reuse", "T1": "T1  VRAM prefix cache",
-          "T2": "T2  CPU DRAM offload", "T4": "T4  shared CXL (ours)"}
-TIERS = ["T0", "T1", "T2", "T4"]
+          "T2": "T2  CPU DRAM offload", "T3": "T3  RDMA",
+          "T4": "T4  shared CXL (ours)"}
+TIERS = ["T0", "T1", "T2", "T3", "T4"]
 
 # ordinal: an ordered dimension gets one hue, light to dark
 ORD = ["#86b6ef", "#5598e7", "#2a78d6", "#184f95"]

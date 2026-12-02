@@ -1,0 +1,11 @@
+# Mirrors guides/recipes/modelserver/base/single-host/default/namereference.yaml
+# from llm-d, minus the ResourceClaimTemplate entry (this demo uses one shared,
+# externally-created ResourceClaim, so its name must NOT be prefix-rewritten).
+#
+# Without this, kustomize's namePrefix would rename the ServiceAccount object but
+# leave the Deployment's serviceAccountName pointing at the old name.
+nameReference:
+  - kind: ServiceAccount
+    fieldSpecs:
+      - path: spec/template/spec/serviceAccountName
+        kind: Deployment

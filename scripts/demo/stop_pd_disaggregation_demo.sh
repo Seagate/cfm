@@ -2,20 +2,20 @@
 # Copyright (c) 2026 Seagate Technology LLC and/or its Affiliates
 # Licensed under the Apache License, Version 2.0. See LICENSE file.
 #
-# stop_demo.sh - Tear down the vLLM-on-DRA demo.
+# stop_pd_disaggregation_demo.sh - Tear down the P/D disaggregation demo.
 #
-# Order matters. The composed region on the CMA blade is freed by the dra-plugin's
-# ClaimController when the ResourceClaim is deleted (it holds a finalizer for
-# exactly this purpose). So the claim must be deleted, and its deletion must be
-# observed to complete, BEFORE the dra-plugin and cfm-service are torn down —
-# otherwise nothing is left to free the region and 512 GiB stays allocated on the
-# blade until someone frees it by hand.
+# Order matters. The composed region on the CMA blade is freed by the
+# dra-plugin's ClaimController when the ResourceClaim is deleted (it holds a
+# finalizer for exactly this purpose). So the claim must be deleted, and its
+# deletion must be observed to complete, BEFORE the dra-plugin and cfm-service
+# are torn down — otherwise nothing is left to free the region and 512 GiB
+# stays allocated on the blade until someone frees it by hand.
 #
 # Usage:
-#   bash scripts/demo/stop_demo.sh
+#   bash scripts/demo/stop_pd_disaggregation_demo.sh
 #
-#   DEMO_KEEP_CFM_STACK=true bash scripts/demo/stop_demo.sh   # leave CFM running
-#   DEMO_KEEP_GPU_PLUGIN=true bash scripts/demo/stop_demo.sh  # leave nvdp installed
+#   DEMO_KEEP_CFM_STACK=true bash scripts/demo/stop_pd_disaggregation_demo.sh   # leave CFM running
+#   DEMO_KEEP_GPU_PLUGIN=true bash scripts/demo/stop_pd_disaggregation_demo.sh  # leave nvdp installed
 #
 set -uo pipefail
 
@@ -28,47 +28,42 @@ ok()   { echo "  [OK] $*"; }
 note() { echo "  [--] $*"; }
 warn() { echo "  [WARN] $*"; }
 
-echo "=== Tearing down the vLLM-on-DRA demo ==="
+echo "=== Tearing down the P/D disaggregation demo ==="
 echo "  Namespace     : $DEMO_NAMESPACE"
 echo "  Keep CFM stack: $DEMO_KEEP_CFM_STACK"
 
 # ---------------------------------------------------------------
-step "1. Delete per-replica NodePort services"
-# ---------------------------------------------------------------
-for i in $(seq 0 10); do
-    kubectl -n "$DEMO_NAMESPACE" delete service "vllm-replica-${i}" \
-        --ignore-not-found >/dev/null 2>&1 || true
-done
-ok "per-replica services cleaned"
-
-# ---------------------------------------------------------------
-step "2. Delete the vLLM deployment"
+step "1. Delete the prefill + decode deployments"
 # ---------------------------------------------------------------
 # Pods first: while a pod still references the claim it sits in
 # status.reservedFor, and the claim cannot finish deleting.
-kubectl -n "$DEMO_NAMESPACE" delete deployment "$DEMO_VLLM_DEPLOYMENT" \
+kubectl -n "$DEMO_NAMESPACE" delete deployment "$DEMO_PD_PREFILL_DEPLOYMENT" \
+    --ignore-not-found --timeout=120s 2>/dev/null || true
+kubectl -n "$DEMO_NAMESPACE" delete deployment "$DEMO_PD_DECODE_DEPLOYMENT" \
     --ignore-not-found --timeout=120s 2>/dev/null || true
 kubectl -n "$DEMO_NAMESPACE" delete serviceaccount \
-    "optimized-baseline-nvidia-gpu-vllm-sa" --ignore-not-found 2>/dev/null || true
-ok "vLLM deployment deleted"
+    "pd-disaggregation-nvidia-gpu-vllm-sa" --ignore-not-found 2>/dev/null || true
+kubectl -n "$DEMO_NAMESPACE" delete podmonitor "$DEMO_PD_DECODE_DEPLOYMENT" \
+    --ignore-not-found 2>/dev/null || true
+ok "vLLM deployments deleted"
 
-echo "  waiting for decode pods to go away..."
+echo "  waiting for prefill/decode pods to go away..."
 for _ in $(seq 1 60); do
-    REMAINING=$(kubectl -n "$DEMO_NAMESPACE" get pods -l llm-d.ai/role=decode \
+    REMAINING=$(kubectl -n "$DEMO_NAMESPACE" get pods -l 'llm-d.ai/role in (prefill,decode)' \
         -o jsonpath='{range .items[*]}{.metadata.name}{"\n"}{end}' 2>/dev/null | grep -c . || true)
     [ "$REMAINING" = "0" ] && break
     sleep 2
 done
-REMAINING=$(kubectl -n "$DEMO_NAMESPACE" get pods -l llm-d.ai/role=decode \
+REMAINING=$(kubectl -n "$DEMO_NAMESPACE" get pods -l 'llm-d.ai/role in (prefill,decode)' \
     -o jsonpath='{range .items[*]}{.metadata.name}{"\n"}{end}' 2>/dev/null | grep -c . || true)
 if [ "$REMAINING" = "0" ]; then
-    ok "no decode pods remain"
+    ok "no prefill/decode pods remain"
 else
-    warn "$REMAINING decode pod(s) still terminating; claim deletion may take longer"
+    warn "$REMAINING pod(s) still terminating; claim deletion may take longer"
 fi
 
 # ---------------------------------------------------------------
-step "3. Delete the ResourceClaim (this is what frees the blade region)"
+step "2. Delete the ResourceClaim (this is what frees the blade region)"
 # ---------------------------------------------------------------
 # The finalizer the dra-plugin adds before composing the region. On claim
 # deletion, the ClaimController calls FreeMemory and removes this finalizer
@@ -122,13 +117,19 @@ if kubectl -n "$DEMO_NAMESPACE" get resourceclaim "$DEMO_CLAIM_NAME" >/dev/null 
         echo "      kubectl -n $DEMO_NAMESPACE exec deploy/cfm-service -- \\"
         echo "        curl -sk https://localhost:8080/cfm/v1/appliances/${DEMO_APPLIANCE_ID}/blades/${DEMO_BLADE_ID}/memory"
         if [ "$DEMO_KEEP_CFM_STACK" != "true" ]; then
-            warn "keeping the CFM stack up so the free can still complete; re-run stop_demo.sh once the claim clears"
+            warn "keeping the CFM stack up so the free can still complete; re-run stop_pd_disaggregation_demo.sh once the claim clears"
             DEMO_KEEP_CFM_STACK=true
         fi
     fi
 else
     note "no ResourceClaim $DEMO_CLAIM_NAME to delete"
 fi
+
+# ---------------------------------------------------------------
+step "3. Uninstall the llm-d router"
+# ---------------------------------------------------------------
+helm uninstall "$DEMO_ROUTER_RELEASE" -n "$DEMO_NAMESPACE" 2>/dev/null || true
+ok "router release $DEMO_ROUTER_RELEASE removed"
 
 # ---------------------------------------------------------------
 step "4. Delete demo secrets"
@@ -158,7 +159,7 @@ fi
 step "6. CFM DRA stack"
 # ---------------------------------------------------------------
 if [ "$DEMO_KEEP_CFM_STACK" = "true" ]; then
-    note "kept (DEMO_KEEP_CFM_STACK=true) — re-run start_vllm_dra_demo.sh with DEMO_DEPLOY_CFM_STACK=false for a fast restart"
+    note "kept (DEMO_KEEP_CFM_STACK=true) — re-run start_pd_disaggregation_demo.sh with DEMO_DEPLOY_CFM_STACK=false for a fast restart"
 else
     # Delete in reverse order: dra-plugin and cxl-host first (so slices are
     # unpublished), then cfm-service, then the namespace-level objects.
@@ -194,6 +195,19 @@ else
         kubectl label node "$node" "${DEMO_CXL_NODE_LABEL}-" --overwrite >/dev/null 2>&1 || true
     done
     ok "${DEMO_CXL_NODE_LABEL} labels cleared"
+fi
+
+# ---------------------------------------------------------------
+step "7. Gateway API Inference Extension CRDs"
+# ---------------------------------------------------------------
+# Cluster-scoped and shared with any other llm-d guide on this cluster, so
+# removal is opt-in.
+if [ "${DEMO_DELETE_GAIE_CRDS:-false}" = "true" ]; then
+    kubectl delete -f "https://github.com/kubernetes-sigs/gateway-api-inference-extension/releases/download/${DEMO_GAIE_VERSION}/v1-manifests.yaml" \
+        --ignore-not-found 2>/dev/null || true
+    ok "GAIE CRDs removed"
+else
+    note "kept (set DEMO_DELETE_GAIE_CRDS=true to remove — they are shared with other llm-d guides)"
 fi
 
 # ---------------------------------------------------------------

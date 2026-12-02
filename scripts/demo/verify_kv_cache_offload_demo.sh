@@ -2,7 +2,8 @@
 # Copyright (c) 2026 Seagate Technology LLC and/or its Affiliates
 # Licensed under the Apache License, Version 2.0. See LICENSE file.
 #
-# verify_demo.sh - Prove the demo is actually doing what it claims.
+# verify_kv_cache_offload_demo.sh - Prove the KV-cache offload & reuse demo is
+# actually doing what it claims.
 #
 # Three parts:
 #   A. DAX provenance  — the device in each vLLM container came from DRA, both
@@ -17,8 +18,8 @@
 # Safe to re-run: read-only apart from the inference requests themselves.
 #
 # Usage:
-#   bash scripts/demo/verify_demo.sh                       # auto-discovers vLLM pods
-#   VLLM_URLS="http://10.0.0.5:31234 http://10.0.0.6:31235" bash scripts/demo/verify_demo.sh
+#   bash scripts/demo/verify_kv_cache_offload_demo.sh                       # auto-discovers vLLM pods
+#   VLLM_URLS="http://10.0.0.5:31234 http://10.0.0.6:31235" bash scripts/demo/verify_kv_cache_offload_demo.sh
 #
 set -uo pipefail
 
@@ -29,10 +30,11 @@ PASS=0
 FAIL=0
 pass() { echo "  [OK]   $*"; PASS=$((PASS + 1)); }
 fail() { echo "  [FAIL] $*"; FAIL=$((FAIL + 1)); }
+warn() { echo "  [WARN] $*"; }
 info() { echo "  [--]   $*"; }
 section() { echo ""; echo "--- $* ---"; }
 
-echo "=== Verifying the vLLM-on-DRA demo ==="
+echo "=== Verifying the KV-cache offload & reuse demo ==="
 
 PODS=$(kubectl -n "$DEMO_NAMESPACE" get pods -l llm-d.ai/role=decode \
     --field-selector status.phase=Running \
@@ -124,8 +126,8 @@ print(" ".join(out))
     fi
 
     # Verify the free-memory finalizer is present. The dra-plugin adds this
-    # before composing the region (§2.3 step 3) so that claim deletion always
-    # triggers a FreeMemory. Its absence means the region would leak on delete.
+    # before composing the region so that claim deletion always triggers a
+    # FreeMemory. Its absence means the region would leak on delete.
     FINALIZER_NAME="dra.cfm.seagate.com/free-memory"
     CLAIM_FINALIZERS=$(echo "$CLAIM_JSON" | python3 -c '
 import json,sys

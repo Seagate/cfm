@@ -140,7 +140,7 @@ done
 # The router must not inject traffic of its own into the counters.
 kubectl -n "$NS" scale deploy vllm-dra-demo-epp --replicas=0 >/dev/null 2>&1 || true
 
-# Reproducibility manifest (plan section 8).
+# Reproducibility manifest.
 {
   echo "rep=$REP tiers=${TIERS[*]} date=$(date -Is)"
   echo "sessions=$SESSIONS prefix_tokens=$PREFIX_TOKENS model=$MODEL"

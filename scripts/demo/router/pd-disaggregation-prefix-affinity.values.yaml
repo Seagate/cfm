@@ -1,0 +1,68 @@
+# Alternative P/D router config: llm-d P/D EPP pipeline with prefix affinity.
+#
+# Uses the llm-d P/D guide's EPP pipeline:
+#   - disagg-headers-handler: parses disaggregation headers from requests
+#   - always-disagg-pd-decider: always treats requests as disaggregated P/D
+#   - disagg-profile-handler: selects prefill or decode scheduling profile
+#   - prefill-filter / decode-filter: routes to the correct role
+#   - prefix-cache-affinity-filter: keeps prefix groups on cache-warm prefill pods
+#   - token-load-scorer / active-request-scorer: load balancing within each role
+#
+# Swap it in for router/pd-disaggregation.values.yaml when running more than
+# one prefill or decode pod (DEMO_ROUTER_VALUES=...):
+#
+#   DEMO_ROUTER_VALUES=$PWD/scripts/demo/router/pd-disaggregation-prefix-affinity.values.yaml \
+#       bash scripts/demo/start_pd_disaggregation_demo.sh
+#
+# Layer on top of: router/base.values.yaml
+
+router:
+  extraServicePorts:
+    - name: http
+      port: 80
+      protocol: TCP
+      targetPort: 8081
+
+  epp:
+    replicas: 1
+    pluginsConfigFile: "pd-prefix-affinity-config.yaml"
+    pluginsCustomConfig:
+      pd-prefix-affinity-config.yaml: |
+        apiVersion: llm-d.ai/v1alpha1
+        kind: EndpointPickerConfig
+        plugins:
+        - type: disagg-headers-handler
+        - type: always-disagg-pd-decider
+        - type: disagg-profile-handler
+          parameters:
+            deciderPluginName: always-disagg-pd-decider
+        - type: prefill-filter
+        - type: decode-filter
+        - type: approx-prefix-cache-producer
+          parameters:
+            maxPrefixTokensToMatch: 131072
+        - type: inflight-load-producer
+        - type: prefix-cache-affinity-filter
+          parameters:
+            peakPrefillThroughput: 33821
+        - type: token-load-scorer
+        - type: active-request-scorer
+        - type: max-score-picker
+        schedulingProfiles:
+        # Prefill: keep prefix groups on cache-warm pods, pick by token load.
+        - name: prefill
+          plugins:
+          - pluginRef: prefill-filter
+          - pluginRef: prefix-cache-affinity-filter
+          - pluginRef: token-load-scorer
+          - pluginRef: max-score-picker
+        # Decode: pick the least-busy endpoint.
+        - name: decode
+          plugins:
+          - pluginRef: decode-filter
+          - pluginRef: active-request-scorer
+          - pluginRef: max-score-picker
+
+  modelServers:
+    matchLabels:
+      llm-d.ai/guide: "pd-disaggregation"

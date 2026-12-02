@@ -14,12 +14,13 @@ import os
 import statistics as st
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-TIERS = ["T0", "T1", "T2", "T4"]
+TIERS = ["T0", "T1", "T2", "T3", "T4"]
 TIER_LABEL = {
     "T0": "T0 no reuse",
     "T1": "T1 VRAM prefix cache",
     "T2": "T2 CPU DRAM offload",
-    "T4": "T4 shared CXL (ours)",
+    "T3": "T3 RDMA",
+    "T4": "T4 shared CXL",
 }
 
 
@@ -107,6 +108,9 @@ def main():
         h = sum(r[f]["ext_h"] + r[f]["gpu_h"] for r in rs)
         d["req2_queries"], d["req2_hits"] = q, h
         d["req2_hit_pct"] = 100.0 * h / q if q else 0.0
+        qe = sum(r[f]["ext_q"] for r in rs)
+        he = sum(r[f]["ext_h"] for r in rs)
+        d["req2_ext_pct"] = 100.0 * he / qe if qe else 0.0
         # req1 must NOT hit: it is the first time these tokens are ever sent
         q1 = sum(r["req1_a"]["ext_q"] + r["req1_a"]["gpu_q"] for r in rs)
         h1 = sum(r["req1_a"]["ext_h"] + r["req1_a"]["gpu_h"] for r in rs)

@@ -1,0 +1,60 @@
+## Vendored from llm-d:
+## guides/pd-disaggregation/router/pd-disaggregation.values.yaml
+##
+## P/D disaggregation overrides for the llm-d router.
+## Layer on top of: router/base.values.yaml
+##
+## modelServers.matchLabels is what binds the InferencePool to the vLLM pods, so
+## it must stay in step with the llm-d.ai/guide label in vllm-pd/kustomization.yaml.
+
+router:
+  extraServicePorts:
+    - name: http
+      port: 80
+      protocol: TCP
+      targetPort: 8081
+
+  epp:
+    pluginsConfigFile: "pd-config.yaml"
+    flags:
+      config-file: "/config/pd-config.yaml"
+      endpoint-target-ports: "8000"
+      zap-encoder: "json"
+      tracing: "false"
+    pluginsCustomConfig:
+      pd-config.yaml: |
+        apiVersion: llm-d.ai/v1alpha1
+        kind: EndpointPickerConfig
+        plugins:
+        - type: always-disagg-pd-decider
+        - type: disagg-profile-handler
+          parameters:
+            deciders:
+              prefill: always-disagg-pd-decider
+        - type: prefill-filter
+        - type: decode-filter
+        - type: prefix-cache-scorer
+        - type: queue-scorer
+        - type: kv-cache-utilization-scorer
+        - type: active-request-scorer
+        schedulingProfiles:
+        - name: prefill
+          plugins:
+          - pluginRef: prefill-filter
+          - pluginRef: prefix-cache-scorer
+            weight: 3
+          - pluginRef: queue-scorer
+            weight: 2
+          - pluginRef: kv-cache-utilization-scorer
+            weight: 2
+        - name: decode
+          plugins:
+          - pluginRef: decode-filter
+          - pluginRef: active-request-scorer
+            weight: 2
+          - pluginRef: prefix-cache-scorer
+            weight: 3
+
+  modelServers:
+    matchLabels:
+      llm-d.ai/guide: "pd-disaggregation"

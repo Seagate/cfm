@@ -158,7 +158,7 @@ kubectl apply -n "$DEMO_NAMESPACE" \
     -f <(sed "s|__NAMESPACE__|${DEMO_NAMESPACE}|g" "$MANIFESTS/dra-plugin-rbac.yaml")
 echo "  [OK] dra-plugin RBAC applied"
 
-# Note: the DeviceClass is created by start_vllm_dra_demo.sh from
+# Note: the DeviceClass is created by start_kv_cache_offload_demo.sh from
 # manifests/deviceclass.yaml — not here.
 
 sed -e "s|IMAGE_PLACEHOLDER|${DEMO_DRA_PLUGIN_IMAGE}|g" \
@@ -173,7 +173,7 @@ if [ "${DRA_DEPLOY_CXL_HOST:-true}" = "true" ]; then
     echo "--- Deploying cxl-host DaemonSet ---"
     if [ "${DRA_LABEL_NODES:-true}" = "true" ]; then
         # Label the known worker nodes so the cxl-host DaemonSet schedules on them.
-        # start_vllm_dra_demo.sh also force-labels DEMO_WORKER_NODES, so this is
+        # start_kv_cache_offload_demo.sh also force-labels DEMO_WORKER_NODES, so this is
         # idempotent. When deploy.sh runs standalone, DEMO_WORKER_NODES from
         # demo-params.sh provides the node list.
         for node in ${DEMO_WORKER_NODES:-}; do

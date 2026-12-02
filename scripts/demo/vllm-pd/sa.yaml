@@ -1,0 +1,6 @@
+# Mirrors guides/recipes/modelserver/common/sa.yaml from llm-d.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: sa
+automountServiceAccountToken: false

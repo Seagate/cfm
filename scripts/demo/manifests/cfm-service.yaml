@@ -94,10 +94,8 @@ spec:
               memory: 128Mi
             limits:
               cpu: "1"
-              # Raised from 512Mi: cfm-service was dying (exit 2, truncated log,
-              # no panic trace) while enumerating the blade 128 resource blocks
-              # during ComposeMemory at -verbosity=4. 512Mi is not enough headroom
-              # for that walk.
+              # Raised from 512Mi: enumerating the blade's resource blocks during
+              # ComposeMemory needs more headroom than the default limit.
               memory: 4Gi
           readinessProbe:
             httpGet:

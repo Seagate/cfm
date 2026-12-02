@@ -1,4 +1,4 @@
-# DRA plugin DaemonSet + ConfigMap for K8s validation
+# DRA plugin DaemonSet + ConfigMap. Part of the vLLM-on-DRA demo.
 # Runs on all nodes to advertise CXL shared memory capacity via DRA.
 ---
 apiVersion: v1

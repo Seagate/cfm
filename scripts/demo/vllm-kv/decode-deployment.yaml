@@ -37,9 +37,9 @@
 #     CFM_ALLOCATION_ID / CFM_MEMORY_SIZE_MIB
 #
 # So cxl_path and cxl_dev_size are omitted from --kv-transfer-config: the CXL
-# backend in the llm-d-kv-cache:cxl-backend-v4 image reads CXL_DAX_DEVICE and
-# CXL_DAX_SIZE itself. Everything else — image, model, GPU/CPU/memory sizing,
-# tensor-parallel size, gpu-memory-utilization, probes — is unchanged from llm-d.
+# backend in the vLLM image reads CXL_DAX_DEVICE and CXL_DAX_SIZE itself.
+# Everything else — model, GPU/CPU/memory sizing, tensor-parallel size,
+# gpu-memory-utilization, probes — is unchanged from llm-d.
 #
 # Both replicas name the SAME claim, so they share one allocation ID and one
 # region: KV blocks written by one replica are readable by the other.
@@ -75,7 +75,7 @@ spec:
                   llm-d.ai/role: decode
               topologyKey: kubernetes.io/hostname
 
-      # The shared CXL region. Created by start_vllm_dra_demo.sh from
+      # The shared CXL region. Created by start_kv_cache_offload_demo.sh from
       # manifests/resourceclaim.yaml — deliberately not part of this kustomization
       # so its lifetime (and the blade region behind it) is managed explicitly:
       # deleting the claim is what frees the region.

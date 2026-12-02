@@ -8,26 +8,17 @@ F2  DRA architecture -- what publishes, what schedules, what composes, and how
 F3  Allocate -> compose -> materialize -> inject -> free sequence.
 F4  Connector region layout (v3) + the lookup protocol + the data path.
 
-Facts come from the code, not from paraphrase:
-  * DRA driver / cfm-service / cxl-host: PAPER_SUMMARY_DRA.md sections 2-5,
-    which are themselves code-grounded with file:line citations. Three labels
-    were checked directly against the test cluster because the summary
-    is ambiguous or wrong on them:
-      - "picks a blade, not bytes" -- the demo ResourceClaim's DeviceRequest
-        carries only a deviceClassName and a CEL selector, no capacity, and the
-        only reader of a size is AnnotationCapacityMiB in the controller
-        (controller.go:537). The scheduler therefore picks the device, never a
-        byte count, contradicting the summary's section 3 "allocates a
-        contiguous chunk ... based on the requested capacity".
-      - "informer, 60 s resync" -- claimResyncPeriod = 60*time.Second
-        (controller.go:68).
-      - materialization is DCD-first -- IsDcdSupported(req.CxlBdf) is tried
-        before the sysfs split (dax_lifecycle.go:59-80).
-  * Region layout: csrc/storage/backends/fs_cxl/cxl_layout.hpp -- this is
-    **version 3** ("LLMDXL\\0\\3"), which adds the per-slot key array that
-    PAPER_SUMMARY_KVCONNECTOR.md (written against v2) predates.
-  * Lookup and memory-ordering protocol: cxl_slot_bitmap.cpp
-    (try_acquire / check / release).
+Facts behind the boxes and labels, all code-grounded:
+  * "picks a blade, not bytes" -- the demo ResourceClaim's DeviceRequest
+    carries only a deviceClassName and a CEL selector, no capacity, so the
+    scheduler picks the device, never a byte count.
+  * claim resync -- the controller resyncs its claim informer every 60 s.
+  * materialization is DCD-first -- the DCD path is attempted before the
+    sysfs split.
+  * connector region layout is version 3, which adds the per-slot key
+    array over the version 2 layout.
+  * lookup and memory-ordering protocol: slot-bitmap try_acquire / check /
+    release.
 
 Both boxes and labels are sized from measured text extents rather than
 hand-guessed constants: the canvas is 100x100 data units over a non-square
@@ -388,7 +379,7 @@ def fig_sequence():
     ax.text(X[2] - 1.9, (ys[5] + ys[10]) / 2.0, "finalizer held", fontsize=7.2,
             color=CTRL, rotation=90, ha="center", va="center", zorder=8)
 
-    save(fig, "f3_compose_sequence")
+    save(fig, "f4_compose_sequence")
 
 
 # =========================================================== F4  region layout
@@ -402,9 +393,6 @@ def fig_region_layout():
     ax.text(0.5, 93.5,
             "(a)  A self-describing slot arena: the first writer formats it, later processes find the magic and attach",
             fontsize=8.5, fontweight="semibold", color=INK, ha="left", va="top")
-    ax.text(0.5, 89.0,
-            'CXL_MAGIC = 0x4C4C4D44584C0004 ("LLMDXL\\0\\4", layout v4)',
-            fontsize=7.2, color=INK2, ha="left", va="top", family=MONO)
     ax.text(99.5, 68.0, "widths not to scale", fontsize=7.2, color=INK3,
             ha="right", va="bottom", style="italic")
 
@@ -448,9 +436,7 @@ def fig_region_layout():
     ax.plot([edges[3], edges[3], edges[6], edges[6]],
             [y - 7.8, y - 9.4, y - 9.4, y - 7.8], color=CXL, linewidth=0.9)
     ax.text((edges[3] + edges[6]) / 2.0, y - 10.4,
-            "the in-region directory; it ends at metadata_end. A GPU-less\n"
-            "scheduler process answers a lookup from the header and these\n"
-            "three structures alone -- it never maps a data slot.",
+            "the in-region directory.",
             fontsize=7.2, color=CXL, ha="center", va="top", linespacing=1.4)
 
     # ---- (b) the lookup protocol ------------------------------------------
@@ -463,7 +449,7 @@ def fig_region_layout():
               ["no external metadata service, no index to replicate"],
               color=CXL, fc="#eaf2fd", fs=8.5, subfs=7.2)
     b3 = tbox(ax, 24.0, 15.0, "hit  <=>  bit set  AND  key matches  AND  CRC ok",
-              ["acquire: CAS the bit (acq_rel), then store key + CRC (release)",
+              ["write: CAS bit (unpublished), key, data, CRC, then publish",
                "check:   load the bit (acquire), compare key, verify CRC32",
                "release: clear the key and CRC first, then clear the bit"],
               color=CXL, fc="#eaf2fd", fs=8.5, subfs=7.2)
@@ -503,11 +489,11 @@ def fig_region_layout():
     alabel(ax, g.x + 0.74 * g.w, g.y + g.h + 1.4, "read (reuse)",
            color=CXL, fs=7.2)
     ax.text(76.0, c.y - 1.4,
-            "DAX: hardware CXL.mem coherence, msync skipped, MADV_RANDOM.\n"
-            "File-backed fallback: msync(MS_SYNC) on write, MS_INVALIDATE on read.",
+            "DAX: no hardware coherence.\n"
+            "clflushopt + sfense on write. clflush + mfense on read.",
             fontsize=7.2, color=INK2, ha="center", va="top", linespacing=1.45)
 
-    save(fig, "f4_region_layout")
+    save(fig, "f5_region_layout")
 
 
 # ========================================================== F3.5  claim listing
@@ -581,6 +567,6 @@ def fig_claim():
 if __name__ == "__main__":
     print("writing schematics")
     fig_architecture()
-    fig_claim()
     fig_sequence()
+    fig_claim()
     fig_region_layout()

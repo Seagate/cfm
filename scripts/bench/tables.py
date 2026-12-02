@@ -15,9 +15,10 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 OUT = os.path.join(os.path.dirname(HERE), "figs")
 S = json.load(open(os.path.join(HERE, "stats.json")))
 
-TIERS = ["T0", "T1", "T2", "T4"]
+TIERS = ["T0", "T1", "T2", "T3", "T4"]
 NAME = {"T0": "T0 no reuse", "T1": "T1 VRAM prefix cache",
-        "T2": "T2 CPU DRAM offload", "T4": "T4 shared CXL (ours)"}
+        "T2": "T2 CPU DRAM offload", "T3": "T3 RDMA",
+        "T4": "T4 shared CXL (ours)"}
 LENS = S["prefix_tokens"]
 XT = {2048: "2K", 8192: "8K", 16384: "16K", 32768: "32K"}
 
@@ -69,26 +70,27 @@ for t in TIERS:
             md.append("| %s | %s | %d | %s | %s | %s | %s | %s | %s | %s%% |"
                       % (t, arm, round(d["tokens"]), fmt(s["mean"]), fmt(s["p50"]),
                          fmt(s["p90"]), fmt(s["p99"]), fmt(s["max"]),
-                         fmt(s["tail_ratio"], 2), fmt(d["req2_hit_pct"], 1)))
+                         fmt(s["tail_ratio"], 2), fmt(d["req2_ext_pct"], 1)))
 md.append("")
 
 md.append("## Table 4 -- C1: cross-node reuse summary\n")
-md.append("| Prefix (tok) | T0 p50 | T1 p50 | T2 p50 | **T4 p50** | T4 vs T0 | "
+md.append("| Prefix (tok) | T0 p50 | T1 p50 | T2 p50 | T3 p50 | **T4 p50** | T4 vs T0 | "
           "T4 vs T1 | T4 hit rate | cross/same (T1) | cross/same (T4) |")
-md.append("|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|")
+md.append("|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|")
 for p in LENS:
     sp = S["speedup_cross"][str(p)]
     g = S["sharing_gap"][str(p)]
     # cross-tier tables use the POOLED tokenizer-exact median: one tier's cell
     # median would label the same row 2050 here and 2056 in Table 3.
-    md.append("| %d | %s | %s | %s | **%s** | %sx | %sx | %s%% | %sx | %sx |"
+    md.append("| %d | %s | %s | %s | %s | **%s** | %sx | %sx | %s%% | %sx | %sx |"
               % (round(S["tokens_actual"][str(p)]),
                  fmt(C("T0", "cross", p)["ttft2"]["p50"]),
                  fmt(C("T1", "cross", p)["ttft2"]["p50"]),
                  fmt(C("T2", "cross", p)["ttft2"]["p50"]),
+                 fmt(C("T3", "cross", p)["ttft2"]["p50"]),
                  fmt(C("T4", "cross", p)["ttft2"]["p50"]),
                  fmt(sp["T0"]), fmt(sp["T1"]),
-                 fmt(C("T4", "cross", p)["req2_hit_pct"], 1),
+                 fmt(C("T4", "cross", p)["req2_ext_pct"], 1),
                  fmt(g["T1"]), fmt(g["T4"], 2)))
 md.append("")
 
@@ -166,9 +168,9 @@ emit("tab1-testbed.tex", t1)
 
 # --- Table 2: configurations ----------------------------------------------
 t2 = [r"\begin{table}[t]\centering\small"]
-t2.append(r"\caption{The four KV-reuse configurations under comparison. Only "
-          r"T4 places KV blocks somewhere a replica on the other node can "
-          r"reach.}\label{tab:configs}")
+t2.append(r"\caption{The five KV-reuse configurations under comparison. "
+          r"T3 and T4 place KV blocks somewhere a replica on the other "
+          r"node can reach.}\label{tab:configs}")
 t2.append(r"\begin{tabular}{@{}llp{0.34\linewidth}c@{}}")
 t2.append(r"\toprule")
 t2.append(r"Tier & KV reuse mechanism & vLLM configuration & Shared? \\")
@@ -181,6 +183,9 @@ t2.append(r"T2 & CPU DRAM offload & "
           r"\texttt{-{}-no-enable-prefix-caching} "
           r"\texttt{-{}-kv-offloading-backend=native} "
           r"\texttt{-{}-kv\_offloading\_size=32} & no \\")
+t2.append(r"T3 & RDMA(Mooncake Store) & "
+          r"\texttt{OffloadingConnector}, \texttt{backend=mooncake}, "
+          r"\texttt{-{}-no-enable-prefix-caching} & yes \\")
 t2.append(r"T4 & \textbf{shared CXL region (ours)} & "
           r"\texttt{OffloadingConnector}, \texttt{backend=CXL}, "
           r"\texttt{cxl\_mode=read\_write}, \texttt{-{}-no-enable-prefix-caching} & "
@@ -194,7 +199,7 @@ tex.append(r"\begin{table}[t]\centering\small")
 tex.append(r"\caption{TTFT of the reusing request (ms), $n=60$ per cell "
            r"(3 repetitions $\times$ 20 sessions). \emph{cross} means the second "
            r"request is served by the replica on the other node, so only a shared "
-           r"tier can hit.}\label{tab:ttft}")
+           r"tier can hit. Hit\% is the external-only rate.}\label{tab:ttft}")
 tex.append(r"\begin{tabular}{llrrrrrr}")
 tex.append(r"\toprule")
 tex.append(r"Tier & Arm & Prefix & p50 & p90 & p99 & p99/p50 & Hit\% \\")
@@ -207,7 +212,7 @@ for t in TIERS:
             tex.append(r"%s & %s & %s & %s & %s & %s & %s & %s \\"
                        % (t, arm, XT[p], fmt(s["p50"]), fmt(s["p90"]),
                           fmt(s["p99"]), fmt(s["tail_ratio"], 2),
-                          fmt(d["req2_hit_pct"], 1)))
+                          fmt(d["req2_ext_pct"], 1)))
     tex.append(r"\midrule" if t != TIERS[-1] else r"\bottomrule")
 tex.append(r"\end{tabular}\end{table}")
 emit("tab3-ttft.tex", tex)
@@ -217,21 +222,22 @@ tex.append(r"\begin{table}[t]\centering\small")
 tex.append(r"\caption{Cross-node KV reuse. Speedups are ratios of "
            r"median TTFT; \emph{cross/same} is 1.0 for a tier that shares "
            r"perfectly and grows without bound for a node-local one.}\label{tab:c1}")
-tex.append(r"\begin{tabular}{rrrrrrrr}")
+tex.append(r"\begin{tabular}{rrrrrrrrr}")
 tex.append(r"\toprule")
-tex.append(r"Prefix & T0 & T1 & T2 & T4 & T4 vs T0 & T4 hit & \multicolumn{1}{c}{cross/same} \\")
-tex.append(r" & \multicolumn{4}{c}{median TTFT (ms)} & & & T1 \quad T4 \\")
+tex.append(r"Prefix & T0 & T1 & T2 & T3 & T4 & T4 vs T0 & T4 hit & \multicolumn{1}{c}{cross/same} \\")
+tex.append(r" & \multicolumn{5}{c}{median TTFT (ms)} & & & T1 \quad T4 \\")
 tex.append(r"\midrule")
 for p in LENS:
     sp = S["speedup_cross"][str(p)]
     g = S["sharing_gap"][str(p)]
-    tex.append(r"%s & %s & %s & %s & \textbf{%s} & %s$\times$ & %s\%% & %s$\times$ \quad %s$\times$ \\"
+    tex.append(r"%s & %s & %s & %s & %s & \textbf{%s} & %s$\times$ & %s\%% & %s$\times$ \quad %s$\times$ \\"
                % (XT[p],
                   fmt(C("T0", "cross", p)["ttft2"]["p50"]),
                   fmt(C("T1", "cross", p)["ttft2"]["p50"]),
                   fmt(C("T2", "cross", p)["ttft2"]["p50"]),
+                  fmt(C("T3", "cross", p)["ttft2"]["p50"]),
                   fmt(C("T4", "cross", p)["ttft2"]["p50"]),
-                  fmt(sp["T0"]), fmt(C("T4", "cross", p)["req2_hit_pct"], 1),
+                  fmt(sp["T0"]), fmt(C("T4", "cross", p)["req2_ext_pct"], 1),
                   fmt(g["T1"]), fmt(g["T4"], 2)))
 tex.append(r"\bottomrule")
 tex.append(r"\end{tabular}\end{table}")
@@ -301,25 +307,24 @@ tex.append(r"\caption{The sharing gap: cross-arm median TTFT divided by "
            r"same-arm median TTFT. A value of 1.0 means the tier shares "
            r"perfectly; node-local tiers lose their hit entirely when the "
            r"request moves.}\label{tab:sharing-gap}")
-tex.append(r"\begin{tabular}{@{}lrrrr@{}}")
+tex.append(r"\begin{tabular}{@{}lrrrrr@{}}")
 tex.append(r"\toprule")
-tex.append(r"Prefix & T0 & T1 & T2 & T4 \\")
+tex.append(r"Prefix & T0 & T1 & T2 & T3 & T4 \\")
 tex.append(r"\midrule")
 for i, p in enumerate(LENS):
     g = S["sharing_gap"][str(p)]
-    tex.append(r"%s & %s$\times$ & %s$\times$ & %s$\times$ & "
+    tex.append(r"%s & %s$\times$ & %s$\times$ & %s$\times$ & %s$\times$ & "
                r"\textbf{%s$\times$} \\"
                % (XT[p], fmt(g["T0"], 2), fmt(g["T1"]), fmt(g["T2"]),
-                  fmt(g["T4"], 2)))
+                  fmt(g["T3"]), fmt(g["T4"], 2)))
 tex.append(r"\bottomrule")
 tex.append(r"\end{tabular}\end{table}")
 emit("tab8-sharing-gap.tex", tex)
 
 # --- Table 9: related-work comparison ------------------------------------
 t9 = [r"\begin{table}[t!]\centering\small"]
-t9.append(r"\caption{Comparison of KV-cache sharing and CXL memory systems. "
-           r"Our work is the first to make a composable CXL region "
-           r"schedulable by Kubernetes DRA.}\label{tab:rw-comparison}")
+t9.append(r"\caption{Comparison of KV-cache sharing and CXL memory "
+           r"systems.}\label{tab:rw-comparison}")
 t9.append(r"\begin{tabular}{@{}lllll@{}}")
 t9.append(r"\toprule")
 t9.append(r"System & Medium & K8s DRA & P/D-disagg. & Real CXL hw? \\")
@@ -332,7 +337,7 @@ t9.append(r"Pangaea\,v2~\cite{pangaea2} & CXL & no (NRI) & no & yes \\")
 t9.append(r"\midrule")
 t9.append(r"\rowcolor{gray!5}")
 t9.append(r"\textbf{Ours} & \textbf{CXL} & \textbf{yes} & "
-          r"\textbf{no (v1)} & \textbf{yes} \\")
+          r"\textbf{yes} & \textbf{yes} \\")
 t9.append(r"\bottomrule")
 t9.append(r"\end{tabular}")
 t9.append(r"\end{table}")

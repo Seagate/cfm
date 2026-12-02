@@ -19,7 +19,7 @@ import statistics as st
 import matplotlib.pyplot as plt
 from matplotlib.ticker import FixedLocator, FuncFormatter
 
-from vizstyle import (CXL_LAT_NS, CXL_READ_GBPS, DRAM_LAT_NS, DRAM_READ_GBPS,
+from vizstyle import (CXL, CXL_LAT_NS, CXL_READ_GBPS, DRAM_LAT_NS, DRAM_READ_GBPS,
                       FIGS, GRID, HERE, INK, INK2, INK3, ORD, ROCE_GBPS,
                       ROCE_LAT_US, SURFACE, TIER_C, TIER_D, TIER_M, TIER_N,
                       TIERS, apply, ms, save, tidy)
@@ -86,7 +86,7 @@ def fig_c1_scaling():
     ax.set_xlim(TOKENS[0] * 0.70, TOKENS[-1] * 1.85)
     ax.set_ylim(75, 26000)
     ax.legend(loc="upper center", bbox_to_anchor=(0.46, -0.30), ncol=2)
-    save(fig, "f5_c1_scaling")
+    save(fig, "f6_c1_scaling")
 
 
 # ================================================================== F6  TTFT CDF
@@ -129,7 +129,7 @@ def fig_ttft_cdf():
     fig.suptitle("Distribution of cross-node reuse TTFT (n=60 per tier per panel, 3 reps)",
                  x=0.005, ha="left", fontsize=9.5, fontweight="semibold", color=INK)
     fig.tight_layout(rect=(0, 0.02, 1, 0.93))
-    save(fig, "f6_ttft_cdf")
+    save(fig, "f9_ttft_cdf")
 
 
 # ============================================================== F7  sharing gap
@@ -161,9 +161,9 @@ def fig_sharing_gap():
         ax.yaxis.set_major_locator(FixedLocator([100, 1000, 10000]))
         ax.yaxis.set_minor_locator(FixedLocator([]))
         ax.yaxis.set_major_formatter(FuncFormatter(lambda v, _: "%.1f s" % (v / 1000.0)))
-        ax.set_xticks(range(4))
+        ax.set_xticks(range(len(TIERS)))
         ax.set_xticklabels([TIER_N[t].split("  ")[0] for t in TIERS])
-        ax.set_xlim(-0.62, 3.62)
+        ax.set_xlim(-0.62, len(TIERS) - 0.38)
         ax.set_title("%s-token shared prefix" % XT[p], fontsize=8.5)
         ax.set_xlabel("tier")
     axes[0].set_ylabel("TTFT of the reusing request, p50")
@@ -278,7 +278,73 @@ def fig_warmup():
                     color=ORD[i], fontweight="semibold", va="center", ha="left")
     ax.legend(loc="upper center", bbox_to_anchor=(0.52, -0.32), ncol=4,
               columnspacing=1.0, handlelength=1.6)
-    save(fig, "f9_warmup")
+    save(fig, "f10_warmup")
+
+
+# ========================================================= PD  TTFT1 CXL vs RDMA
+def _load_pd_ttft1(pattern):
+    """Return {prefix_tokens: [ttft1_ms]} from PD jsonl files."""
+    by = {}
+    for f in sorted(glob.glob(os.path.join(HERE, pattern))):
+        for line in open(f):
+            r = json.loads(line)
+            if r.get("kind") == "meta":
+                continue
+            if r.get("ttft1_ms") is not None:
+                by.setdefault(r["prefix_tokens"], []).append(r["ttft1_ms"])
+    return by
+
+
+def fig_pd_ttft1():
+    """P/D disaggregation: TTFT1 (prefill first token) CXL vs RDMA, box + error bar."""
+    cxl = _load_pd_ttft1("PD_CXL_rep*.jsonl")
+    rdma = _load_pd_ttft1("PD_RDMA_rep*.jsonl")
+    cxl_med = [st.median(cxl[p]) for p in LENS]
+    rdma_med = [st.median(rdma[p]) for p in LENS]
+    gaps = [(cxl_med[i] - rdma_med[i]) / rdma_med[i] * 100 for i in range(len(LENS))]
+
+    fig, ax = plt.subplots(figsize=(3.34, 2.65))
+    tidy(ax)
+
+    # box plots (f6 style: errorbar with markers + box overlay)
+    ax.errorbar(TOKENS, rdma_med,
+                yerr=[[rdma_med[i] - sorted(rdma[LENS[i]])[len(rdma[LENS[i]]) // 4] for i in range(len(LENS))],
+                      [sorted(rdma[LENS[i]])[3 * len(rdma[LENS[i]]) // 4] - rdma_med[i] for i in range(len(LENS))]],
+                color=TIER_C["T3"], marker=TIER_M["T3"],
+                linestyle=TIER_D["T3"], markerfacecolor=SURFACE,
+                markeredgecolor=TIER_C["T3"], elinewidth=1.0, capsize=2.2,
+                capthick=1.0, label="RDMA (Mooncake)", zorder=3)
+    ax.errorbar(TOKENS, cxl_med,
+                yerr=[[cxl_med[i] - sorted(cxl[LENS[i]])[len(cxl[LENS[i]]) // 4] for i in range(len(LENS))],
+                      [sorted(cxl[LENS[i]])[3 * len(cxl[LENS[i]]) // 4] - cxl_med[i] for i in range(len(LENS))]],
+                color=CXL, marker=TIER_M["T4"],
+                linestyle=TIER_D["T4"], markerfacecolor=SURFACE,
+                markeredgecolor=CXL, elinewidth=1.0, capsize=2.2,
+                capthick=1.0, label="CXL (shared)", zorder=3)
+
+    ax.set_xscale("log"); ax.set_yscale("log")
+    ax.xaxis.set_major_locator(FixedLocator(TOKENS))
+    ax.xaxis.set_minor_locator(FixedLocator([]))
+    ax.set_xticklabels([XT[p] for p in LENS])
+    ax.yaxis.set_major_locator(FixedLocator([500, 1000, 2000, 5000, 10000, 20000]))
+    ax.yaxis.set_minor_locator(FixedLocator([]))
+    ax.yaxis.set_major_formatter(FuncFormatter(lambda v, _: "%.1f s" % (v / 1000.0)))
+    ax.set_xlabel("shared prefix (tokens)")
+    ax.set_ylabel("TTFT of the none-reuse request, p50")
+    ax.set_title("P/D disaggregation: CXL vs RDMA")
+
+    # gap annotation (f6 style: arrow + label)
+    x = TOKENS[-1] * 1.30
+    ax.annotate("", xy=(x, cxl_med[-1]), xytext=(x, rdma_med[-1]), annotation_clip=False,
+                arrowprops=dict(arrowstyle="<->", color=INK2, linewidth=0.9,
+                                shrinkA=0, shrinkB=0))
+    ax.text(x * 1.10, (cxl_med[-1] * rdma_med[-1]) ** 0.5,
+            "+%.1f%%" % gaps[-1],
+            color=INK, fontsize=9, fontweight="semibold", va="center", ha="left")
+    ax.set_xlim(TOKENS[0] * 0.70, TOKENS[-1] * 1.85)
+    ax.set_ylim(400, 30000)
+    ax.legend(loc="upper center", bbox_to_anchor=(0.46, -0.30), ncol=2)
+    save(fig, "f11_pd_ttft1")
 
 
 # ============================================================= F1  tier tradeoff
@@ -333,3 +399,4 @@ if __name__ == "__main__":
     fig_sharing_gap()
     fig_hitrate_headroom()
     fig_warmup()
+    fig_pd_ttft1()

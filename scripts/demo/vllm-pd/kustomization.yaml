@@ -1,0 +1,51 @@
+# Prefill/decode vLLM model servers for the P/D disaggregation demo.
+#
+# Vendored from the llm-d repo rather than layered on it as a kustomize base:
+# kustomize cannot cleanly reference a base outside its own root, and llm-d is a
+# separate checkout. Sources mirrored here:
+#
+#   guides/recipes/modelserver/base/single-host/default/prefill-deployment.yaml
+#   guides/recipes/modelserver/base/single-host/default/decode-deployment.yaml
+#   guides/recipes/modelserver/common/sa.yaml
+#   guides/recipes/modelserver/components/images/gpu-vllm/kustomization.yaml  (USER env var)
+#   guides/recipes/modelserver/components/monitoring/decode-podmonitor.yaml   (applied separately)
+#
+# The one functional change from llm-d is how the DAX device arrives: a shared
+# ResourceClaim instead of a hostPath CharDevice volume. See
+# prefill-deployment.yaml and decode-deployment.yaml.
+#
+# The PodMonitor is deliberately NOT a resource here — it needs the Prometheus
+# Operator CRDs, which not every cluster has. start_pd_disaggregation_demo.sh
+# applies podmonitor.yaml separately, only if monitoring.coreos.com is served.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+resources:
+  - sa.yaml
+  - prefill-deployment.yaml
+  - decode-deployment.yaml
+
+# Produces pd-disaggregation-nvidia-gpu-vllm-prefill / -decode / -sa.
+namePrefix: pd-disaggregation-nvidia-gpu-vllm-
+
+# The router's endpoint picker selects model servers by llm-d.ai/guide, so these
+# labels are what wire the pods into the InferencePool. Keep them in step with
+# router/pd-disaggregation.values.yaml (modelServers.matchLabels).
+labels:
+  - pairs:
+      llm-d.ai/guide: pd-disaggregation
+      llm-d.ai/model: Qwen2.5-7B-Instruct
+      llm-d.ai/accelerator-variant: gpu
+      llm-d.ai/accelerator-vendor: nvidia
+      llm-d.ai/engine-type: vllm
+    includeSelectors: true
+    includeTemplates: true
+
+# The vLLM image with the CXL KV-offload backend. Override with your own image.
+images:
+  - name: REPLACE_MODEL_SERVER_IMAGE
+    newName: your-registry.example.com/project/llm-d-kv-cache
+    newTag: latest
+
+configurations:
+  - namereference.yaml

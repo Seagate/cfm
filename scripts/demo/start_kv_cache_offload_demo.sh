@@ -2,11 +2,11 @@
 # Copyright (c) 2026 Seagate Technology LLC and/or its Affiliates
 # Licensed under the Apache License, Version 2.0. See LICENSE file.
 #
-# start_vllm_dra_demo.sh - Bring up vLLM with the CXL KV-cache offload
+# start_kv_cache_offload_demo.sh - Bring up vLLM with the CXL KV-cache offload
 # region delivered by Kubernetes DRA instead of a hostPath device.
 #
-# Mirrors the llm-d optimized-baseline bring-up (../llm-d/scripts/start-llm-d.sh)
-# with one substitution: the DAX device is not hard-passed. Both vLLM replicas
+# Mirrors the llm-d optimized-baseline bring-up with one substitution: the DAX
+# device is not hard-passed. Both vLLM replicas
 # consume a single shared ResourceClaim; the cfm dra-plugin composes a region on
 # the CMA blade, maps it to every consuming node's blade port, and each node's
 # cxl-host materializes a device_dax node plus a CDI spec the kubelet injects.
@@ -16,10 +16,10 @@
 # the NVIDIA device plugin, the claim, and vLLM.
 #
 # Usage:
-#   bash scripts/demo/start_vllm_dra_demo.sh
+#   bash scripts/demo/start_kv_cache_offload_demo.sh
 #
-#   DEMO_DEPLOY_CFM_STACK=false bash scripts/demo/start_vllm_dra_demo.sh   # CFM already up
-#   DEMO_SKIP_PREFLIGHT=true    bash scripts/demo/start_vllm_dra_demo.sh   # skip check_cluster.sh
+#   DEMO_DEPLOY_CFM_STACK=false bash scripts/demo/start_kv_cache_offload_demo.sh   # CFM already up
+#   DEMO_SKIP_PREFLIGHT=true    bash scripts/demo/start_kv_cache_offload_demo.sh   # skip check_cluster.sh
 #
 # See README.md for the full variable table, and config/demo-params.sh for defaults.
 #
@@ -32,9 +32,10 @@ source "$SCRIPT_DIR/config/demo-params.sh"
 step() { echo ""; echo "=== $* ==="; }
 ok()   { echo "  [OK] $*"; }
 note() { echo "  [--] $*"; }
+warn() { echo "  [WARN] $*"; }
 die()  { echo "  [FAIL] $*" >&2; exit 1; }
 
-echo "=== vLLM disaggregated-memory demo (DAX via DRA) ==="
+echo "=== vLLM KV-cache offload & reuse demo (DAX via DRA) ==="
 echo "  Namespace   : $DEMO_NAMESPACE"
 echo "  Nodes       : $DEMO_WORKER_NODES"
 echo "  Claim       : $DEMO_CLAIM_NAME  ${DEMO_CLAIM_CAPACITY_MIB} MiB  share-count=${DEMO_CLAIM_SHARE_COUNT}"
@@ -224,10 +225,10 @@ step "9. vLLM decode deployment"
 # Render, then substitute the values that must stay in step with demo-params.sh.
 # The claim name and model path also appear in the vendored YAML defaults so the
 # directory still works with a plain `kubectl apply -k`.
-kubectl kustomize "$SCRIPT_DIR/vllm" \
+kubectl kustomize "$SCRIPT_DIR/vllm-kv" \
     | sed -e "s|vllm-cxl-kv-shared|${DEMO_CLAIM_NAME}|g" \
           -e "s|${DEMO_MODEL_PATH_DEFAULT}|${DEMO_MODEL_PATH}|g" \
-          -e "s|${DEMO_VLLM_IMAGE}:cxl-backend-v4|${DEMO_VLLM_IMAGE}:${DEMO_VLLM_IMAGE_TAG}|g" \
+          -e "s|your-registry.example.com/project/llm-d-kv-cache:latest|${DEMO_VLLM_IMAGE}:${DEMO_VLLM_IMAGE_TAG}|g" \
           -e "s|name: cfm-registry-secret|name: ${DEMO_PULL_SECRET}|g" \
           -e "s|__MODEL_HOST_DIR__|${DEMO_MODEL_HOST_DIR}|g" \
     | kubectl apply -n "$DEMO_NAMESPACE" -f -
@@ -297,8 +298,7 @@ fi
 step "12. Discover vLLM pod endpoints"
 # ---------------------------------------------------------------
 # Discover the running vLLM pods and their nodes so the verify script can
-# reach them directly (no router).  We create a simple ClusterIP service
-# that fronts all replicas, and also expose per-replica NodePort services
+# reach them directly (no router). Per-replica NodePort services are exposed
 # so the KV-reuse test can target specific pods.
 VLLM_POD_LIST=$(kubectl -n "$DEMO_NAMESPACE" get pods -l llm-d.ai/role=decode \
     --field-selector status.phase=Running \
@@ -352,7 +352,7 @@ fi
 # ---------------------------------------------------------------
 step "13. Verify"
 # ---------------------------------------------------------------
-VLLM_URLS="${VLLM_URLS[*]}" bash "$SCRIPT_DIR/verify_demo.sh"
+VLLM_URLS="${VLLM_URLS[*]}" bash "$SCRIPT_DIR/verify_kv_cache_offload_demo.sh"
 
 echo ""
 echo "=== Demo is up ==="
@@ -362,5 +362,5 @@ done
 echo "  Model           : $DEMO_MODEL_PATH"
 echo "  Shared region   : ${MEMORY_ID:-unknown} (${DEMO_CLAIM_CAPACITY_MIB} MiB, share-count ${DEMO_CLAIM_SHARE_COUNT})"
 echo ""
-echo "  Re-run the checks : bash scripts/demo/verify_demo.sh"
-echo "  Tear down         : bash scripts/demo/stop_demo.sh"
+echo "  Re-run the checks : bash scripts/demo/verify_kv_cache_offload_demo.sh"
+echo "  Tear down         : bash scripts/demo/stop_kv_cache_offload_demo.sh"

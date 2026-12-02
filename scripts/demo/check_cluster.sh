@@ -9,7 +9,7 @@
 # on-node checks (skip those with DEMO_SKIP_NODE_PROBES=true).
 #
 # Exit status:
-#   0  no failures (warnings are tolerated — start_vllm_dra_demo.sh installs the
+#   0  no failures (warnings are tolerated — start_kv_cache_offload_demo.sh installs the
 #      things that are merely missing, e.g. the NVIDIA device plugin)
 #   1  at least one hard failure; the demo will not work until it is fixed
 #
@@ -147,7 +147,7 @@ for node in $DEMO_WORKER_NODES; do
     fi
 done
 
-# Report whether any worker is missing GPUs. start_vllm_dra_demo.sh installs
+# Report whether any worker is missing GPUs. start_kv_cache_offload_demo.sh installs
 # the NVIDIA device plugin if needed — this script stays read-only.
 GPU_MISSING=false
 for node in $DEMO_WORKER_NODES; do
@@ -158,7 +158,7 @@ for node in $DEMO_WORKER_NODES; do
     fi
 done
 if [ "$GPU_MISSING" = "true" ]; then
-    warn "some worker(s) have no nvidia.com/gpu allocatable — start_vllm_dra_demo.sh will install the NVIDIA device plugin"
+    warn "some worker(s) have no nvidia.com/gpu allocatable — start_kv_cache_offload_demo.sh will install the NVIDIA device plugin"
 fi
 
 NODE_COUNT=$(echo "$DEMO_WORKER_NODES" | wc -w)
@@ -242,16 +242,16 @@ if kubectl get namespace "$DEMO_NAMESPACE" >/dev/null 2>&1; then
                 warn "$wl exists but nothing is ready"
             fi
         else
-            info "$wl not deployed (start_vllm_dra_demo.sh deploys it when DEMO_DEPLOY_CFM_STACK=true)"
+            info "$wl not deployed (start_kv_cache_offload_demo.sh deploys it when DEMO_DEPLOY_CFM_STACK=true)"
         fi
     done
 else
     info "namespace $DEMO_NAMESPACE does not exist yet"
 fi
 
-# The slice shape is the thing option-C changed, so check it explicitly: a slice
-# with spec.nodeName pins every consuming pod to one node and the shared claim
-# cannot work.
+# The cluster-scoped slice shape is what makes the shared claim work, so check
+# it explicitly: a slice with spec.nodeName pins every consuming pod to one
+# node and the shared claim cannot work.
 if kubectl get resourceslice -l "$DEMO_SLICE_LABEL" >/dev/null 2>&1; then
     SLICE_COUNT=$(kubectl get resourceslice -l "$DEMO_SLICE_LABEL" \
         -o jsonpath='{range .items[*]}{.metadata.name}{"\n"}{end}' 2>/dev/null | grep -c . || true)
@@ -285,20 +285,20 @@ fi
 if kubectl get deviceclass "$DEMO_DEVICE_CLASS" >/dev/null 2>&1; then
     pass "DeviceClass $DEMO_DEVICE_CLASS exists"
 else
-    info "DeviceClass $DEMO_DEVICE_CLASS not found (start_vllm_dra_demo.sh applies it)"
+    info "DeviceClass $DEMO_DEVICE_CLASS not found (start_kv_cache_offload_demo.sh applies it)"
 fi
 
 # ---------------------------------------------------------------
 section "Conflicting state"
 # ---------------------------------------------------------------
 if kubectl -n "$DEMO_NAMESPACE" get resourceclaim "$DEMO_CLAIM_NAME" >/dev/null 2>&1; then
-    warn "ResourceClaim $DEMO_CLAIM_NAME already exists — stop_demo.sh first, or the old region stays allocated on the blade"
+    warn "ResourceClaim $DEMO_CLAIM_NAME already exists — stop_kv_cache_offload_demo.sh first, or the old region stays allocated on the blade"
 else
     pass "no leftover ResourceClaim $DEMO_CLAIM_NAME"
 fi
 
 if kubectl -n "$DEMO_NAMESPACE" get deployment "$DEMO_VLLM_DEPLOYMENT" >/dev/null 2>&1; then
-    warn "Deployment $DEMO_VLLM_DEPLOYMENT already exists — start will roll it, stop_demo.sh removes it"
+    warn "Deployment $DEMO_VLLM_DEPLOYMENT already exists — start will roll it, stop_kv_cache_offload_demo.sh removes it"
 else
     pass "no leftover vLLM deployment"
 fi
@@ -321,8 +321,8 @@ section "Optional integrations"
 echo ""
 echo "=== Preflight summary: $PASS passed, $WARN warning(s), $FAIL failure(s) ==="
 if [ "$FAIL" -gt 0 ]; then
-    echo "Fix the failures above before running start_vllm_dra_demo.sh."
+    echo "Fix the failures above before running start_kv_cache_offload_demo.sh."
     exit 1
 fi
-echo "Ready. Run: bash scripts/demo/start_vllm_dra_demo.sh"
+echo "Ready. Run: bash scripts/demo/start_kv_cache_offload_demo.sh"
 exit 0

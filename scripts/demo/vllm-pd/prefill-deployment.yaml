@@ -1,0 +1,191 @@
+# vLLM prefill model server for the P/D disaggregation demo.
+#
+# Runs the prompt pass (kv_producer) and writes the prompt's KV blocks to the
+# shared CXL region via the OffloadingConnector; the decode pod (kv_consumer,
+# see decode-deployment.yaml) reads them back. It names the SAME shared
+# ResourceClaim as decode, so both pods share one allocation ID and one region
+# on the CMA blade. The DAX device arrives as a CDI-injected device — the
+# long-form explanation is in decode-deployment.yaml.
+#
+# __PREFILL_NODE__ / __MODEL_HOST_DIR__ are placeholders rewritten by
+# start_pd_disaggregation_demo.sh from DEMO_PREFILL_NODE / DEMO_MODEL_HOST_DIR.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: prefill
+  labels:
+    llm-d.ai/role: prefill
+spec:
+  # Single prefill replica. Must be <= the claim's share-count, or it lands on
+  # a node the region was never mapped to.
+  replicas: 1
+  # Recreate (not RollingUpdate): the worker has a single GPU, so a surge pod
+  # can't schedule while the old pod still holds it. Recreate terminates the
+  # old pod first, freeing the GPU, then schedules the replacement.
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      llm-d.ai/role: prefill
+  template:
+    metadata:
+      labels:
+        llm-d.ai/role: prefill
+    spec:
+      serviceAccountName: sa
+
+      # Pin prefill to the first worker so it doesn't collide with decode on
+      # the second. The sidecar-based KV handoff and the shared CXL region both
+      # assume one prefill node and one decode node.
+      affinity:
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+            - matchExpressions:
+              - key: kubernetes.io/hostname
+                operator: In
+                values:
+                - __PREFILL_NODE__
+
+      # The shared CXL region. Created by start_pd_disaggregation_demo.sh from
+      # manifests/resourceclaim.yaml — deliberately not part of this
+      # kustomization so its lifetime (and the blade region behind it) is
+      # managed explicitly: deleting the claim is what frees the region.
+      resourceClaims:
+        - name: cxl-kv
+          resourceClaimName: vllm-cxl-kv-shared
+
+      imagePullSecrets:
+        - name: cfm-registry-secret
+
+      containers:
+        - name: modelserver
+          image: REPLACE_MODEL_SERVER_IMAGE
+          imagePullPolicy: Always
+          command: ["vllm", "serve"]
+          args:
+            - "/models/Qwen2.5-7B-Instruct"
+            - "--disable-access-log-for-endpoints=/health,/metrics,/v1/models"
+            - "--tensor-parallel-size=1"
+            - "--gpu-memory-utilization=0.97"
+            - "--max-model-len=98304"
+            # Prefix caching stays off so KV blocks go to the CXL offload tier
+            # rather than being served from vLLM's in-GPU prefix cache — the
+            # demo needs the CXL path to be the one actually exercised.
+            - "--no-enable-prefix-caching"
+            # kv_producer: the prompt pass lands here and the blocks it
+            # offloads are written to the shared CXL region.
+            - "--kv-transfer-config"
+            - '{"kv_connector":"OffloadingConnector","kv_role":"kv_producer","kv_connector_extra_config":{"spec_name":"SharedStorageOffloadingSpec","spec_module_path":"llmd_fs_backend.spec","backend":"CXL","cxl_mode":"read_write"}}'
+          env:
+            # No cxl_path / cxl_dev_size: the backend reads CXL_DAX_DEVICE and
+            # CXL_DAX_SIZE, which the CDI spec injects at container start. They
+            # cannot be written here — the device path differs per node and is
+            # only known once cxl-host has materialized the region.
+            - name: KV_TRANSFER_CONFIG
+              value: '{
+                "kv_connector": "OffloadingConnector",
+                "kv_role": "kv_producer",
+                "kv_connector_extra_config": {
+                  "spec_name": "SharedStorageOffloadingSpec",
+                  "spec_module_path": "llmd_fs_backend.spec",
+                  "backend": "CXL",
+                  "cxl_mode": "read_write"
+                    }
+                }'
+            - name: HF_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: llm-d-hf-token
+                  key: HF_TOKEN
+            # Required for cross-pod KV reuse: vLLM seeds its block-hash chain
+            # from os.urandom() when PYTHONHASHSEED is unset, causing two
+            # engines to derive different hashes for identical tokens. Prefill
+            # and decode must share the same value.
+            - name: PYTHONHASHSEED
+              value: "0"
+            - name: TRANSFORMERS_OFFLINE
+              value: "1"
+            - name: HF_HUB_OFFLINE
+              value: "1"
+            # From llm-d's gpu-vllm component: workaround for vllm-project/vllm
+            # issue 44548, needed with vLLM v0.20.0+ / torch 2.11.
+            - name: USER
+              value: llm-d
+            # Allow overriding max_model_len beyond the model's
+            # max_position_embeddings (32768) — required because the demo uses
+            # --max-model-len=98304 to exercise the CXL KV offload tier.
+            - name: VLLM_ALLOW_LONG_MAX_MODEL_LEN
+              value: "1"
+          ports:
+            - name: modelserver
+              containerPort: 8000
+              protocol: TCP
+          securityContext:
+            privileged: true
+          resources:
+            limits:
+              cpu: '32'
+              memory: 64Gi
+              nvidia.com/gpu: 1
+            requests:
+              cpu: '32'
+              memory: 64Gi
+              nvidia.com/gpu: 1
+            # This is the DRA request. It names the pod-level resourceClaims
+            # entry above; the kubelet resolves it to the CDI device the
+            # dra-plugin reported for the claim and injects the DAX node into
+            # this container.
+            claims:
+              - name: cxl-kv
+          volumeMounts:
+            - mountPath: /dev/shm
+              name: shm
+            - mountPath: /.cache
+              name: torch-compile-cache
+            - mountPath: /.triton
+              name: triton-cache
+            - mountPath: /.config
+              name: vllm-config
+            - mountPath: /models
+              name: model-store
+              readOnly: true
+            # NOTE: no /dev/dax mount. The DAX device arrives as a CDI device
+            # injected by the runtime, not as a volume.
+          startupProbe:
+            httpGet:
+              path: /health
+              port: modelserver
+            initialDelaySeconds: 15
+            periodSeconds: 30
+            timeoutSeconds: 5
+            failureThreshold: 120
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: modelserver
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 3
+          readinessProbe:
+            httpGet:
+              path: /v1/models
+              port: modelserver
+            periodSeconds: 5
+            timeoutSeconds: 2
+            failureThreshold: 3
+      volumes:
+        - name: shm
+          emptyDir:
+            medium: Memory
+            sizeLimit: 20Gi
+        - name: torch-compile-cache
+          emptyDir: {}
+        - name: triton-cache
+          emptyDir: {}
+        - name: vllm-config
+          emptyDir: {}
+        - name: model-store
+          hostPath:
+            path: __MODEL_HOST_DIR__
+            type: Directory
