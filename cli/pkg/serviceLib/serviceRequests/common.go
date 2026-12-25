@@ -20,7 +20,7 @@ const ERR_MSG_INVALID_FLAG_SETTING string = "Invalid flag setting"
 const ERR_MSG_INVALID_SIZE_FORMAT string = "Invalid size format"
 const ERR_MSG_INVALID_SIZE_UNIT_VALUE string = "Invalid size unit value"
 
-const HELP_MSG_SIZE_INPUT_FORMAT string = "size format: a string containing a non-zero integer followed by single letter unit('G','g')"
+const HELP_MSG_SIZE_INPUT_FORMAT string = "size format: a string containing a non-zero integer followed by a single letter unit('G','g')"
 
 const MIN_MEMORY_SIZE_INPUT_LENGTH int = 2
 

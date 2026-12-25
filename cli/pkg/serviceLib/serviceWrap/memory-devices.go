@@ -108,7 +108,7 @@ func GetAllMemoryDevicesForHost(client *service.APIClient, hostId string) (*[]*s
 	return &memoryDevices, nil
 }
 
-// Gather all available MemoryDevices from all avaiable Hosts.
+// Gather all available MemoryDevices from all available Hosts.
 func GetMemoryDevices_AllHosts(client *service.APIClient) (*HostMemoryDeviceSummary, error) {
 	summary := NewHostMemoryDeviceSummary()
 
