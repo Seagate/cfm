@@ -441,7 +441,7 @@ func GetAllMemoryRegionsForHost(client *service.APIClient, hostId string) (*[]*s
 	return &memoryRegions, nil
 }
 
-// Gather all available MemoryRegions from all avaiable Hosts.
+// Gather all available MemoryRegions from all available Hosts.
 func GetMemoryRegions_AllHosts(client *service.APIClient) (*HostMemoryRegionSummary, error) {
 	summary := NewHostMemoryRegionSummary()
 

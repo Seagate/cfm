@@ -27,7 +27,7 @@ const (
 )
 
 func GetServiceClient(ip string, networkPort uint16, insecure bool, protocol string) *service.APIClient {
-	// Instantiate new configuration using openapi funciton.
+	// Instantiate new configuration using openapi function.
 	config := service.NewConfiguration()
 
 	// Setup config basics
@@ -136,7 +136,7 @@ func IsMember(c *service.Collection, id string) bool {
 }
 
 // The URI embeds many useful values as the last item in the string.
-// Convience function to extract the last string in the URI
+// Convenience function to extract the last string in the URI
 func ReadLastItemFromUri(uri string) string {
 	collectMembersURI := strings.Split(uri, "/")
 	return collectMembersURI[len(collectMembersURI)-1]

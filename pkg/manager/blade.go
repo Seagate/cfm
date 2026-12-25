@@ -606,7 +606,7 @@ func (b *Blade) GetResourcesBackend(ctx context.Context) ([]string, error) {
 }
 
 // GetResourceStatusesBackend - Returns collection of resources statuses
-// Note that an empty collection indicates that consolidated status information is NOT avaiable and each resource must be interrogated directly.
+// Note that an empty collection indicates that consolidated status information is NOT available and each resource must be interrogated directly.
 func (b *Blade) GetResourceStatusesBackend(ctx context.Context) (*openapi.BladesMemoryResourceStatusCollection, error) {
 	logger := klog.FromContext(ctx)
 	logger.V(4).Info(">>>>>> GetResourceStatusesBackend: ", "bladeId", b.Id, "applianceId", b.ApplianceId)
